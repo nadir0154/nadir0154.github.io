@@ -130,6 +130,11 @@ h1,h2,h3{margin:0;text-wrap:balance}
 .tab[aria-current="page"]{color:var(--nav-ink);background:rgba(255,255,255,.08)}
 .scrim{position:fixed;inset:0;background:rgba(8,12,17,.5);z-index:40;display:flex;align-items:flex-end;justify-content:center}
 .sheet{background:var(--bg);width:100%;max-width:520px;max-height:92%;overflow:auto;border-radius:18px 18px 0 0;padding:14px 16px calc(18px + env(safe-area-inset-bottom,0px));display:grid;gap:14px}
+/* #284 (נדיר 22/11, "it makes me tap things I don't want to"): a scroll inside an open layer stays in it. While a sheet, a full-screen
+   layer or the feedback chat is open the page behind does not scroll at all — overflow on the root keeps its scrollTop, so on close the
+   list is exactly where it was — and a sheet's own scroll does not hand over to the page at its top or bottom edge */
+.sheet,.ovl{overscroll-behavior:contain}
+html:has(.scrim),html:has(.ovl){overflow:hidden}
 .sheet .grab{width:44px;height:5px;border-radius:3px;background:var(--line);margin:0 auto}
 .sheet h2{font-family:var(--display);font-weight:400;font-size:23px}
 .field{display:grid;gap:6px}
@@ -1299,7 +1304,7 @@ function loadLeaflet(){ if(window.L && window.L.map) return Promise.resolve();
 var TILES={sat:['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}','תמונה: Esri'],
   map:['https://tile.openstreetmap.org/{z}/{x}/{y}.png','© OpenStreetMap']};
 async function mapPick(c){
-  var box=document.createElement('div'); box.id='mapPick'; box.setAttribute('role','dialog'); box.setAttribute('aria-label','סימון מיקום על המפה');
+  var box=document.createElement('div'); box.id='mapPick'; box.className='ovl'; box.setAttribute('role','dialog'); box.setAttribute('aria-label','סימון מיקום על המפה');
   box.style.cssText='position:fixed;inset:0;z-index:9999;background:#000;display:flex;flex-direction:column';
   box.innerHTML='<div style="background:var(--card,#fff);color:var(--ink,#111);padding:10px 12px;font-weight:700">הזז את המפה עד שהסיכה עומדת על מקום החנייה של '+esc(c.name)+'</div>'+
     '<div style="position:relative;flex:1"><div id="mpMap" dir="ltr" style="position:absolute;inset:0"></div>'+
