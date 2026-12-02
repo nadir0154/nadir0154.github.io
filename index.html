@@ -2115,8 +2115,39 @@ function journalChips(){
     var left=no ? stopsOf(no).filter(function(x){ return x.status==='pending'; }).length : pending().length;
     return '<button type="button" class="chip" data-activej="'+esc(no)+'" aria-pressed="'+((state.activeJ||'')===no)+'">'+(no?'יומן '+esc(no):'הכל')+' <span class="muted num">'+left+'</span></button>'; }).join('')+'</div>';
 }
+/* ⏱ שעון נוכחות (#326, נדיר 01/12: "שכל טכנאי, כל נהג וכל פקידה יוכלו לציין שהגיעו לעבודה ושסיימו"). One button —
+   "כניסה לעבודה" / "יציאה מהעבודה" — as in the technician's app. The place at that moment only (נדיר: yes), never tracked.
+   A tap is saved on the phone first and goes up when there is a connection, with the time it was tapped (the server: /api/clock,
+   the worker from the paired device — never from the body). */
+var CLK_LS='gazgal-drv-clock', CLKQ_LS='gazgal-drv-clockq', clkBusy=false, clkWait=0;   /* clkWait: taps still waiting for their place */
+function ilToday(){ return new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Jerusalem'}); }
+function clkHm(t){ return t ? new Date(t).toLocaleTimeString('he-IL',{hour:'2-digit',minute:'2-digit'}) : ''; }
+function clockState(){ var c=lsGet(CLK_LS,{}); return c && c.day===ilToday() ? c : {day:ilToday()}; }
+function clockCard(){ if(typeof bot==='undefined' || !BOT_API || bot.status!=='active') return ''; var c=clockState(), inn=c.state==='in', q=lsGet(CLKQ_LS,[]).length;
+  return '<section class="card" data-clockcard style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><div><b>⏱ '+(inn?'בעבודה מ־'+clkHm(c.inAt):c.outAt?'יצאת ב־'+clkHm(c.outAt):'עוד לא נכנסת היום')+'</b>'+(q?'<div class="hint" style="margin:0">⏳ '+q+' החתמות יעלו כשתהיה קליטה</div>':'')+
+    '<div class="hint" style="margin:0">📍 בלחיצה נשמר המיקום של אותו רגע בלבד, לא מעקב. רק המנהלים רואים אותו.</div></div>'+
+    '<button class="btn '+(inn?'btn-ghost':'btn-accent')+' btn-sm" type="button" data-clock="'+(inn?'out':'in')+'" style="width:auto;min-width:150px">'+(inn?'יציאה מהעבודה':'כניסה לעבודה')+'</button></section>'; }
+function clockTap(kind){
+  var open=state.stops.filter(function(s){ return s.status==='pending'; }).length;
+  if(kind==='out' && state.phase!=='morning' && open && !confirm('נשארו עוד '+open+' עצירות פתוחות. לצאת מהעבודה בכל זאת?')) return;
+  var at=Date.now(), item={kind:kind, at:at, cid:'d'+at.toString(36)+Math.random().toString(36).slice(2,10)}, c=clockState();
+  c.state=kind; if(kind==='in'){ if(!c.inAt) c.inAt=at; } else c.outAt=at; lsSet(CLK_LS,c);
+  toast(kind==='in'?'✓ נכנסת לעבודה — '+clkHm(at):'✓ יצאת מהעבודה — '+clkHm(at)); render();
+  clkWait++; var put=function(){ var Q=lsGet(CLKQ_LS,[]); Q.push(item); lsSet(CLKQ_LS,Q); clkWait=Math.max(0,clkWait-1); flushClock(); }, done=false, once=function(){ if(done) return; done=true; put(); };
+  try{ if(navigator.geolocation) navigator.geolocation.getCurrentPosition(function(p){ item.lat=p.coords.latitude; item.lon=p.coords.longitude; item.acc=Math.round(p.coords.accuracy); once(); }, once, {enableHighAccuracy:true, timeout:8000, maximumAge:60000}); else once(); }catch(e){ once(); }
+  setTimeout(once, 9000); }
+async function flushClock(){ if(clkBusy || typeof bot==='undefined' || !BOT_API || bot.status!=='active') return; clkBusy=true; var before=JSON.stringify(clockState())+lsGet(CLKQ_LS,[]).length;
+  try{ var Q=lsGet(CLKQ_LS,[]); while(Q.length){ var r=await botFetch('/api/clock',{method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify(Q[0])}).catch(function(){ return null; });
+      if(!r || r.status>=500 || r.status===401 || r.status===403 || r.status===429) break;
+      if(r.status===400){ var e=await r.json().catch(function(){ return {}; }); if(e && e.error==='too old') toast('⚠ החתמה מ־'+new Date(Q[0].at).toLocaleDateString('he-IL',{day:'2-digit',month:'2-digit'})+' לא נקלטה (עברה יממה בלי קליטה). בקש מהמשרד לתקן.'); }
+      Q.shift(); lsSet(CLKQ_LS,Q); }   /* only a 400 (a tap it can never take) is dropped; no connection — kept (as in the technician's, Jarvis #333) */
+    if(!Q.length && !clkWait){ var g=await botFetch('/api/clock').catch(function(){ return null; }); if(g && g.ok){ var j=await g.json(), ins=j.rows.filter(function(x){ return x.kind==='in'; }), outs=j.rows.filter(function(x){ return x.kind==='out'; });
+      lsSet(CLK_LS,{day:j.today, state:j.state, inAt:ins.length?Math.min.apply(null,ins.map(function(x){ return x.at; })):null, outAt:outs.length?Math.max.apply(null,outs.map(function(x){ return x.at; })):null}); } }
+  }catch(e){}finally{ clkBusy=false; }
+  if(JSON.stringify(clockState())+lsGet(CLKQ_LS,[]).length!==before && !sheetKind) render(); }   /* only when something changed, and never under an open sheet */
+window.addEventListener('online', function(){ flushClock(); }); setTimeout(flushClock, 2500);
 function viewEmpty(){
-  return '<main><div class="hero"><span class="eyebrow">בוקר</span><h1>בוקר טוב</h1></div>'+
+  return '<main><div class="hero"><span class="eyebrow">בוקר</span><h1>בוקר טוב</h1></div>'+clockCard()+
   '<section class="card center" style="justify-items:center"><span style="font-size:42px" aria-hidden="true">📄</span><h3>אין כרגע יומן טעון</h3>'+
   '<p class="muted" style="margin:0">מייבאים את ה־PDF של ״דוח הזמנות לפי יומן״ מבש״ן. הקובץ נקרא בטלפון ולא נשלח לשום מקום.</p>'+
   '<label class="filebtn big" style="width:100%">📄 ייבוא יומן מבש״ן (PDF)<input type="file" id="imp" accept=".pdf,application/pdf"></label>'+pdfHint()+'</section>'+
@@ -2137,7 +2168,7 @@ function viewMorning(){
   });
   var ck=state.check;
   return '<main>'+
-  '<div class="hero"><span class="eyebrow">בוקר</span><h1>בוקר טוב'+(firstName()?', '+esc(firstName()):'')+'</h1></div>'+
+  '<div class="hero"><span class="eyebrow">בוקר</span><h1>בוקר טוב'+(firstName()?', '+esc(firstName()):'')+'</h1></div>'+clockCard()+
   '<section class="card"><div class="sec" style="margin:0"><h3>יומן '+esc(state.journal)+'</h3>'+(state.source==='pdf'?'<span class="tag t-ok">מבש״ן</span>':'<span class="tag t-warn">לדוגמה</span>')+'</div>'+
   (ck ? (ck.ok ? '<div class="okbox">✓ נקראו '+ck.count+' הזמנות · '+money(ck.total)+' — תואם לסיכום בתחתית הדוח</div>'
               : '<div class="note">⚠ נקראו '+ck.count+' הזמנות · '+money(ck.total)+(ck.rCount!=null?' · בדוח: '+ck.rCount+' הזמנות · '+money(ck.rTotal):'')+(ck.itemsMissing?' · '+ck.itemsMissing+' הזמנות בלי פריט':'')+'. בדוק מול הדף המודפס.</div>') : '')+
@@ -2171,7 +2202,7 @@ function exitCountCard(){
     '<div class="grid2"><button class="btn btn-accent btn-sm" type="button" data-sheet="count" data-preset="me|יציאה">ספור עכשיו</button><button class="btn btn-ghost btn-sm" type="button" id="skipExitCount">לא היום</button></div></section>';
 }
 function viewRoute(){
-  var c=cur(), p=routePending(), d=done(), out='<main>'+exitCountCard()+botCard()+journalChips();
+  var c=cur(), p=routePending(), d=done(), out='<main>'+(clockState().state!=='in'?clockCard():'')+exitCountCard()+botCard()+journalChips();   /* on the round: only until he clocked in — the end of the day has it for the clock-out */
   if(!c){
     out+='<section class="card center"><span class="eyebrow">הסבב הושלם</span><h2 style="font-family:var(--display);font-weight:400;font-size:26px">כל העצירות טופלו</h2>'+
     '<p class="muted" style="margin:0">עבור ל״סוף יום״ לספירה ולדוח הסגירה.</p><button class="btn btn-accent" type="button" data-view="end">לסוף יום</button></section>';
@@ -2744,7 +2775,7 @@ function dnListCard(){ var L=state.stops.filter(function(s){ return s.dn && s.dn
       (s.dn.signed?'✍️ נחתמה':'🏠 בלי חתימה')+' · '+(s.dn.up?'📤 במשרד':(bot.status==='active'?'⏳ נשלחת למשרד':'לא מחובר למשרד'))+'</div></div></button>'; }).join('')+'</div></section>'; }
 function viewEnd(){
   var R=report();
-  return '<main><div class="hero"><span class="eyebrow">סוף יום</span><h1>סגירת יומן '+esc(journalNos().join(' + '))+'</h1></div>'+backupCard()+dnListCard()+
+  return '<main><div class="hero"><span class="eyebrow">סוף יום</span><h1>סגירת יומן '+esc(journalNos().join(' + '))+'</h1></div>'+clockCard()+backupCard()+dnListCard()+
   (R.openStops.length?'<div class="note">נשארו '+R.openStops.length+' עצירות פתוחות. אפשר לסגור בכל זאת, והן יופיעו בדוח כ״לא טופלו״.</div>':'')+
   prevCard(R)+
   '<section class="card"><div class="sec" style="margin:0"><h3>ספירת סוף יום — המשאית</h3>'+(R.eve?'<span class="tag t-ok num">'+esc(R.eve.time)+'</span>':'')+'</div>'+
@@ -3207,7 +3238,7 @@ function showErr(id,msg){ var e=document.getElementById(id); e.hidden=false; e.t
    and amounts are today's), and only the driver's own input is laid back on top. Photos are not kept — taken again.
    A stop that was closed or changed meanwhile (the office cancelled, another phone, a re-order) is NOT restored, and the
    confirm functions check again before writing — so an interrupted sheet can never write onto a non-pending stop. */
-var APP_VER='3.35', RESUME_LS='gazgal-ui-resume', RESUME_KINDS=['deliver','fail','hot','task','mktask','count','facility','safety','split','fuel','fault','pastecounts','close','order'];
+var APP_VER='3.36', RESUME_LS='gazgal-ui-resume', RESUME_KINDS=['deliver','fail','hot','task','mktask','count','facility','safety','split','fuel','fault','pastecounts','close','order'];
 var STOP_KINDS=['deliver','fail','safety','split'];   /* these write to one stop — restored only while it is still pending */
 var sheetKind='', sheetPreset='', sheetStop='', resumeT=null, sheetDirty=false;
 /* #220 (problems 5, 6): a sheet with something typed in it asks before it is thrown — a tap outside or Android's back; "ביטול"
@@ -4022,6 +4053,7 @@ document.addEventListener('click',function(ev){
       savePlace(fs, fx.ll, fx.acc, 'replace', '', '', ''); toast('📍 עודכן — מהפעם הבאה Waze והסידור ייקחו לשם, אצל כל הנהגים'); } else save();
     render(); return; }
   /* FEEDBACK #41: tapping Waze = leaving for that stop ("בדרך אליך": when a time is chosen, data-etago above). The link still opens as usual. */
+  if(ds.clock){ clockTap(ds.clock); return; }   /* ⏱ #326 */
   if(ds.etago){ var es=byId(ds.etago); if(es && es.status==='pending'){ es.leftAt=Date.now(); save(); sendLive(); } setTimeout(closeSheet, 60); return; }
   if(ds.go){ var gs=byId(ds.go); if(gs && gs.status==='pending'){ gs.leftAt=Date.now(); save(); sendLive(); } }
   if(ds.view){
