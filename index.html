@@ -248,6 +248,65 @@ td.v,th.v{text-align:end}
 .spin{width:36px;height:36px;border-radius:50%;border:4px solid var(--line);border-top-color:var(--accent);animation:sp .8s linear infinite}
 @keyframes sp{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){.spin{animation:none}.bar i{transition:none}}
+/* ── UI v2 begin (#304 שלב 1 · #319 — נדיר 01/12: "יותר הייטק ופחות חובבני"; approved for release 02/12). The look of
+   docs/mockups/apps-mobile.html: a neutral slate palette with one electric accent, crisp 1px borders instead of heavy shadows,
+   a dark app bar, a light bottom tab bar with line icons, tabular numbers. The same block in tech.html and prototype/index.html
+   (test:uiv2 keeps them equal and checks the contrast). Sizes stay as #220 set them: 48px targets, 14px text. ── */
+:root{
+  --bg:#F4F6FA; --surface:#FFFFFF; --surface-2:#F8FAFC; --ink:#0B1220; --muted:#55657C; --line:#E2E8F0;
+  --accent:#3B5BFD; --accent-2:#6D5BFF; --accent-ink:#FFFFFF; --accent-soft:#EEF1FF;
+  --nav:#0B1220; --nav-ink:#E2E8F0; --nav-muted:#94A3B8;
+  --ok:#0B7A53; --on-ok:#FFFFFF; --ok-bg:#E7F7F0; --bad:#C0262F; --bad-bg:#FDECEE;
+  --warn:#8A5300; --warn-bg:#FFF4E0; --info:#2347C9; --info-bg:#EAF0FF;
+  --tabbar:#FFFFFF;
+  --shadow:0 1px 2px rgba(15,23,42,.05),0 6px 18px rgba(15,23,42,.05);
+  --display:system-ui,-apple-system,"Segoe UI",Rubik,Assistant,Arial,sans-serif;
+  --body:system-ui,-apple-system,"Segoe UI",Rubik,Assistant,Arial,sans-serif;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#070B14; --surface:#0F1624; --surface-2:#131C2D; --ink:#E8EDF7; --muted:#8693AB; --line:#1F2A3D;
+    --accent:#6E86FF; --accent-2:#9A8CFF; --accent-ink:#070B14; --accent-soft:#18213A;
+    --nav:#05080F; --nav-ink:#E2E8F0; --nav-muted:#8693AB;
+    --ok:#34D399; --on-ok:#05140E; --ok-bg:#0E2A21; --bad:#F87171; --bad-bg:#2C1418; --warn:#F5B84B; --warn-bg:#2B2210; --info:#8FA6FF; --info-bg:#161F3A;
+    --tabbar:#0F1624;
+    --shadow:0 1px 2px rgba(0,0,0,.4),0 8px 24px rgba(0,0,0,.35);
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#070B14; --surface:#0F1624; --surface-2:#131C2D; --ink:#E8EDF7; --muted:#8693AB; --line:#1F2A3D;
+  --accent:#6E86FF; --accent-2:#9A8CFF; --accent-ink:#070B14; --accent-soft:#18213A;
+  --nav:#05080F; --nav-ink:#E2E8F0; --nav-muted:#8693AB;
+  --ok:#34D399; --on-ok:#05140E; --ok-bg:#0E2A21; --bad:#F87171; --bad-bg:#2C1418; --warn:#F5B84B; --warn-bg:#2B2210; --info:#8FA6FF; --info-bg:#161F3A;
+  --tabbar:#0F1624;
+  --shadow:0 1px 2px rgba(0,0,0,.4),0 8px 24px rgba(0,0,0,.35);
+}
+body{-webkit-font-smoothing:antialiased}
+/* the headings had a display face at weight 400 — the system face needs weight to stand */
+.next .name,.sheet h2,.collect .big,.stp output,.li .n,.topbar .cash,.topsub .cash,[style*="var(--display)"]{font-weight:750!important;letter-spacing:-.01em}
+.card{border:1px solid var(--line);box-shadow:none;border-radius:16px}
+.next{border-top:1px solid var(--line);background:linear-gradient(90deg,var(--accent),var(--accent-2)) top/100% 4px no-repeat,var(--surface);padding-top:16px}
+.btn{font-weight:700;letter-spacing:-.005em}
+.btn-accent{background:linear-gradient(135deg,var(--accent),var(--accent-2));color:var(--accent-ink);box-shadow:0 6px 16px color-mix(in srgb,var(--accent) 26%,transparent)}
+.btn-ghost{background:var(--surface);border:1px solid var(--line)}
+.btn-bad{border-width:1px}
+.inp{border:1px solid var(--line);border-radius:12px}
+.inp:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft);outline:none}
+.li{border:1px solid var(--line);box-shadow:none}
+.pill{border:1px solid var(--line);background:var(--surface-2);font-weight:700}
+.act,.ic,.stp button{border:1px solid var(--line)}
+.tag{font-weight:700}
+.bar i{background:linear-gradient(90deg,var(--accent),var(--accent-2))}
+.topsub .ctx.acc{background:linear-gradient(135deg,var(--accent),var(--accent-2));border-color:transparent;color:var(--accent-ink)}
+.scrim{background:rgba(7,11,20,.55)}
+.sheet{border-radius:22px 22px 0 0;box-shadow:0 -10px 30px rgba(15,23,42,.14)}
+/* the bottom tab bar: light, line icons, the accent on the current tab (the mockup's .tabs) */
+.nav{background:var(--tabbar);border-top:1px solid var(--line)}
+.tab{color:var(--muted);font-weight:700}
+.tab[aria-current="page"]{color:var(--accent);background:var(--accent-soft)}
+.tab b{display:grid;place-items:center;height:24px}
+.tab svg,svg.ui{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
+/* ── UI v2 end ── */
 </style>
 
 <div id="app" dir="rtl" lang="he"></div>
@@ -2863,10 +2922,18 @@ async function restoreArchive(){
     toast(n ? '☁ שוחזרו '+n+' דוחות (בלי צילומים)' : 'כל הדוחות שבשרת כבר בטלפון'); fillHistory();
   }catch(e){ toast('אין חיבור לשרת — נסה שוב'); if(btn){ btn.disabled=false; btn.textContent='☁ שחזר דוחות מהשרת (טלפון חדש)'; } }
 }
+/* UI v2 (#304 שלב 1): line icons for the tab bar — the mockup's style (stroke, no fill), the same set in both apps */
+var UI_ICO=(function(){ var s=function(d){ return '<svg class="ui" viewBox="0 0 24 24" aria-hidden="true">'+d+'</svg>'; };
+  return { truck:s('<path d="M2 7h11v9H2zM13 10h4l3 3v3h-7"/><circle cx="6" cy="17" r="2"/><circle cx="16" cy="17" r="2"/>'),
+    box:s('<path d="M21 8l-9-5-9 5 9 5 9-5zM3 8v8l9 5 9-5V8M12 13v8"/>'),
+    cash:s('<rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6 10v4M18 10v4"/>'),
+    clip:s('<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4h6v3H9zM9 11h6M9 15h4"/>'),
+    wrench:s('<path d="M14.7 6.3a4 4 0 0 0-5.4 5.2L3 17.8V21h3.2l6.3-6.3a4 4 0 0 0 5.2-5.4l-2.6 2.6-2.4-.6-.6-2.4z"/>'),
+    gauge:s('<path d="M4 18a8 8 0 1 1 16 0"/><path d="M12 18l4-5"/><circle cx="12" cy="18" r="1"/>') }; })();
 function navbar(){
   var v = state.view==='stock' ? 'stock' : state.view==='cash' ? 'cash' : (state.view==='doc'||state.view==='history') ? 'end' : (state.phase==='morning' ? 'route' : state.view);
   function tab(k,ic,l){ return '<button class="tab" type="button" data-view="'+k+'"'+(v===k?' aria-current="page"':'')+'><b>'+ic+'</b>'+l+'</button>'; }
-  return '<nav class="nav" aria-label="ניווט"><div class="in">'+tab('route','🚚','סבב')+tab('stock','📦','מלאי')+tab('cash','💵','קופה')+tab('end','📋','סוף יום')+'</div></nav>';
+  return '<nav class="nav" aria-label="ניווט"><div class="in">'+tab('route',UI_ICO.truck,'סבב')+tab('stock',UI_ICO.box,'מלאי')+tab('cash',UI_ICO.cash,'קופה')+tab('end',UI_ICO.clip,'סוף יום')+'</div></nav>';
 }
 function render(){
   document.body.classList.toggle('uifull', uiFullOn());   /* #220: the next PRs hang the simple view on this */
@@ -3238,7 +3305,7 @@ function showErr(id,msg){ var e=document.getElementById(id); e.hidden=false; e.t
    and amounts are today's), and only the driver's own input is laid back on top. Photos are not kept — taken again.
    A stop that was closed or changed meanwhile (the office cancelled, another phone, a re-order) is NOT restored, and the
    confirm functions check again before writing — so an interrupted sheet can never write onto a non-pending stop. */
-var APP_VER='3.36', RESUME_LS='gazgal-ui-resume', RESUME_KINDS=['deliver','fail','hot','task','mktask','count','facility','safety','split','fuel','fault','pastecounts','close','order'];
+var APP_VER='3.37', RESUME_LS='gazgal-ui-resume', RESUME_KINDS=['deliver','fail','hot','task','mktask','count','facility','safety','split','fuel','fault','pastecounts','close','order'];
 var STOP_KINDS=['deliver','fail','safety','split'];   /* these write to one stop — restored only while it is still pending */
 var sheetKind='', sheetPreset='', sheetStop='', resumeT=null, sheetDirty=false;
 /* #220 (problems 5, 6): a sheet with something typed in it asks before it is thrown — a tap outside or Android's back; "ביטול"
