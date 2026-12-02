@@ -443,7 +443,11 @@ function contacts(s){
   (s.phones||[]).forEach(function(p,i){ if(p) add('טלפון '+(i+1), p); });
   return out;
 }
-function intl(num){ return '972'+String(num).replace(/\D/g,'').replace(/^0/,''); }
+function intl(num){ var d=String(num).replace(/\D/g,''); return /^972/.test(d) ? d : '972'+d.replace(/^0/,''); }   /* a number already +972… stays one 972 (as the technician, #329) */
+/* 💬 on the way with an arrival time (#319, נדיר 02/12 — the driver as the technician; it was a fixed 15 minutes) */
+var ETA_MIN=[15,30,45,60];
+function etaText(m){ return 'שלום, כאן '+(firstName()||'הנהג')+', הנהג מגזגל. אני בדרך אליכם עם הגז, אגיע בעוד '+(m===60?'כשעה':'כ־'+m+' דקות')+'.'; }
+function mobileOf(list){ return (list||[]).filter(function(x){ var d=String(x.num||'').replace(/\D/g,''); if(/^972/.test(d)) d='0'+d.slice(3); return /^05\d{8}$/.test(d); })[0]; }
 function pending(){ return state.stops.filter(function(s){ return s.status==='pending'; }); }
 function done(){ return state.stops.filter(function(s){ return s.status!=='pending'; }); }
 function inActive(s){ return !state.activeJ || (s.journal||state.journal)===state.activeJ; }
@@ -2077,11 +2081,11 @@ function listTag(s){
 }
 function custNo(s){ return s.cust && !/^hot-/.test(s.cust) ? s.cust : ''; }
 function actsHtml(c){
-  var pt=ptOf(c), cts=contacts(c), mob=cts.filter(function(x){ return /^05/.test(x.num); })[0];
+  var pt=ptOf(c), cts=contacts(c), mob=mobileOf(cts);   /* the card and the sheet: one rule */
   return '<div class="acts">'+
     '<a class="act waze" data-go="'+esc(c.id)+'" href="'+(pt ? 'https://waze.com/ul?ll='+pt.lat+','+pt.lon+'&navigate=yes' : 'https://waze.com/ul?q='+encodeURIComponent(navQ(c))+'&navigate=yes')+'" target="_blank" rel="noopener"><b>🧭</b>Waze'+(pt?' · '+esc(pt.name||'חנייה'):'')+'</a>'+
     '<button class="act" type="button" data-sheet="call" data-preset="'+esc(c.id)+'"><b>📞</b>חיוג</button>'+
-    (mob?'<a class="act" data-go="'+esc(c.id)+'" href="https://wa.me/'+intl(mob.num)+'?text='+encodeURIComponent('שלום, כאן '+(firstName()||'הנהג')+' מגזגל. אני בדרך אליכם עם הגז, אגיע בעוד כ־15 דקות.')+'" target="_blank" rel="noopener"><b>💬</b>בדרך אליך</a>':'<span class="act muted"><b>💬</b>אין נייד</span>')+
+    (mob?'<button class="act" type="button" data-sheet="eta" data-preset="'+esc(c.id)+'"><b>💬</b>בדרך אליך</button>':'<span class="act muted"><b>💬</b>אין נייד</span>')+
   '</div>';
 }
 function pills(s){ if(s.kind==='task') return ''; return '<div class="items">'+s.items.filter(function(i){ return i.qty>0; }).map(function(i){ return '<span class="pill num">'+i.qty+' ×<span class="kg">'+esc(itemLabel(i))+'</span></span>'; }).join('')+'</div>'; }
@@ -3009,6 +3013,10 @@ function openSheet(kind,preset){
       '<div class="grid2"><button class="btn btn-ghost btn-sm" type="button" data-sheet="deliver" data-preset="'+esc(pk.id)+'">✓ סופק</button><button class="btn btn-ghost btn-sm" type="button" data-sheet="fail" data-preset="'+esc(pk.id)+'">✕ לא סופק</button></div>'+
       '<button class="btn btn-ghost btn-sm" type="button" data-close>סגור</button>';
   }
+  if(kind==='eta'){ var em=(mobileOf(contacts(c))||{}).num||'';
+    html='<h2>💬 בדרך אל '+esc(c.name)+'</h2><p class="hint" style="margin:0">בעוד כמה זמן תגיע? הוואטסאפ ייפתח עם הודעה מוכנה'+(em?' ל־<span class="num">'+esc(em)+'</span>':'')+'. אתה לוחץ ״שלח״.</p>'+
+      (em ? '<div class="grid2">'+ETA_MIN.map(function(m){ return '<a class="btn btn-accent" style="text-decoration:none" data-etago="'+esc(c.id)+'" href="https://wa.me/'+intl(em)+'?text='+encodeURIComponent(etaText(m))+'" target="_blank" rel="noopener">'+(m===60?'שעה':m+' דקות')+'</a>'; }).join('')+'</div>' : '<p class="hint">אין נייד לעצירה הזו.</p>')+
+      '<button class="btn btn-ghost btn-sm" type="button" data-close>ביטול</button>'; }
   if(kind==='call'){
     html='<h2>חיוג — '+esc(c.name)+'</h2><div class="list">'+contacts(c).map(function(x){
       return '<a class="li" style="text-decoration:none;color:inherit" href="tel:'+x.num.replace(/\D/g,'')+'"><span class="n">📞</span><div><div class="t num">'+esc(x.num)+'</div><div class="s">'+esc(x.label)+'</div></div><span></span></a>'; }).join('')+'</div>'+
@@ -3199,7 +3207,7 @@ function showErr(id,msg){ var e=document.getElementById(id); e.hidden=false; e.t
    and amounts are today's), and only the driver's own input is laid back on top. Photos are not kept — taken again.
    A stop that was closed or changed meanwhile (the office cancelled, another phone, a re-order) is NOT restored, and the
    confirm functions check again before writing — so an interrupted sheet can never write onto a non-pending stop. */
-var APP_VER='3.34', RESUME_LS='gazgal-ui-resume', RESUME_KINDS=['deliver','fail','hot','task','mktask','count','facility','safety','split','fuel','fault','pastecounts','close','order'];
+var APP_VER='3.35', RESUME_LS='gazgal-ui-resume', RESUME_KINDS=['deliver','fail','hot','task','mktask','count','facility','safety','split','fuel','fault','pastecounts','close','order'];
 var STOP_KINDS=['deliver','fail','safety','split'];   /* these write to one stop — restored only while it is still pending */
 var sheetKind='', sheetPreset='', sheetStop='', resumeT=null, sheetDirty=false;
 /* #220 (problems 5, 6): a sheet with something typed in it asks before it is thrown — a tap outside or Android's back; "ביטול"
@@ -4013,7 +4021,8 @@ document.addEventListener('click',function(ev){
     if(ds.farok && fx){ var fs=byId(fx.id); if(!fs || fs.cust!==fx.cust || (fs.point||'')!==fx.point) fs={id:fx.id, cust:fx.cust, name:fx.name, point:fx.point};
       savePlace(fs, fx.ll, fx.acc, 'replace', '', '', ''); toast('📍 עודכן — מהפעם הבאה Waze והסידור ייקחו לשם, אצל כל הנהגים'); } else save();
     render(); return; }
-  /* FEEDBACK #41: tapping Waze / "בדרך אליך" = leaving for that stop. The link still opens as usual. */
+  /* FEEDBACK #41: tapping Waze = leaving for that stop ("בדרך אליך": when a time is chosen, data-etago above). The link still opens as usual. */
+  if(ds.etago){ var es=byId(ds.etago); if(es && es.status==='pending'){ es.leftAt=Date.now(); save(); sendLive(); } setTimeout(closeSheet, 60); return; }
   if(ds.go){ var gs=byId(ds.go); if(gs && gs.status==='pending'){ gs.leftAt=Date.now(); save(); sendLive(); } }
   if(ds.view){
     if(state.phase==='morning' && ['route','stock','history','doc','cash'].indexOf(ds.view)<0){ toast('קודם מסדרים את המסלול ומתחילים סבב'); return; }
