@@ -75,7 +75,14 @@ button{cursor:pointer}
 .topbar .cash small{font-family:var(--body);font-size:14px;color:var(--nav-muted);font-weight:600;margin-inline-start:6px}
 .bar{height:6px;border-radius:3px;background:rgba(255,255,255,.14);overflow:hidden}
 .bar i{display:block;height:100%;background:var(--accent);border-radius:3px;transition:width .3s}
-main{padding:16px;display:grid;gap:16px}
+main{padding:16px;display:grid;gap:16px;grid-template-columns:minmax(0,1fr)}
+/* נדיר 03/12 (a screen recording): "a new order / ✓ סופק opens cut on the right, with a gap on the left showing the screen
+   under it" — the driver's side of #242 (fixed in the technician's app 19/11). On a phone with bigger text or display zoom the
+   page is narrow, and every grid here grew to its widest line (a name, a row of buttons) instead of shrinking with the screen;
+   the sheet came out wider than the phone and the browser laid it out to one side. Now a column may shrink below its content,
+   and a long word wraps instead of pushing (the same rules as server/src/tech.html) */
+body{overflow-wrap:break-word}   /* not "anywhere": "₪50" would come out "₪5" over "0" */
+main>*,.sheet>*,.card>*,.li>*,.step>*,.hist>*,.cgrid>*,.acts>*,.go>*,.grid2>*,.field>*,.topbar>*,.topsub>*{min-width:0}
 h1,h2,h3{margin:0;text-wrap:balance}
 .eyebrow{font-size:14px;letter-spacing:.06em;font-weight:800;color:var(--muted)}
 .card{background:var(--surface);border-radius:14px;box-shadow:var(--shadow);padding:16px;display:grid;gap:12px}
@@ -129,7 +136,7 @@ h1,h2,h3{margin:0;text-wrap:balance}
 .tab b{font-size:19px}
 .tab[aria-current="page"]{color:var(--nav-ink);background:rgba(255,255,255,.08)}
 .scrim{position:fixed;inset:0;background:rgba(8,12,17,.5);z-index:40;display:flex;align-items:flex-end;justify-content:center}
-.sheet{background:var(--bg);width:100%;max-width:520px;max-height:92%;overflow:auto;border-radius:18px 18px 0 0;padding:14px 16px calc(18px + env(safe-area-inset-bottom,0px));display:grid;gap:14px}
+.sheet{background:var(--bg);width:100%;max-width:520px;grid-template-columns:minmax(0,1fr);max-height:92%;overflow:auto;border-radius:18px 18px 0 0;padding:14px 16px calc(18px + env(safe-area-inset-bottom,0px));display:grid;gap:14px}
 /* #284 (נדיר 22/11, "it makes me tap things I don't want to"): a scroll inside an open layer stays in it. While a sheet, a full-screen
    layer or the feedback chat is open the page behind does not scroll at all — overflow on the root keeps its scrollTop, so on close the
    list is exactly where it was — and a sheet's own scroll does not hand over to the page at its top or bottom edge */
@@ -3305,7 +3312,7 @@ function showErr(id,msg){ var e=document.getElementById(id); e.hidden=false; e.t
    and amounts are today's), and only the driver's own input is laid back on top. Photos are not kept — taken again.
    A stop that was closed or changed meanwhile (the office cancelled, another phone, a re-order) is NOT restored, and the
    confirm functions check again before writing — so an interrupted sheet can never write onto a non-pending stop. */
-var APP_VER='3.37', RESUME_LS='gazgal-ui-resume', RESUME_KINDS=['deliver','fail','hot','task','mktask','count','facility','safety','split','fuel','fault','pastecounts','close','order'];
+var APP_VER='3.38', RESUME_LS='gazgal-ui-resume', RESUME_KINDS=['deliver','fail','hot','task','mktask','count','facility','safety','split','fuel','fault','pastecounts','close','order'];
 var STOP_KINDS=['deliver','fail','safety','split'];   /* these write to one stop — restored only while it is still pending */
 var sheetKind='', sheetPreset='', sheetStop='', resumeT=null, sheetDirty=false;
 /* #220 (problems 5, 6): a sheet with something typed in it asks before it is thrown — a tap outside or Android's back; "ביטול"
