@@ -1828,6 +1828,41 @@ function fillHot(f,msg){
     '<div class="note">הפרטים נקראו מהצילום של המשרד — עבור עליהם, במיוחד מספר הכרטיס (בש״ן לפעמים מסתיר את הספרה האחרונה).'+(miss.length?' <b>חסר: '+miss.join(', ')+'.</b>':'')+'</div>'));
   var first=document.getElementById(!f.name?'hName':!f.city?'hCity':''); if(first) setTimeout(function(){ try{ first.focus(); }catch(e){} }, 50);
 }
+/* 🔍 Q28 — the hot order's Bashan search (the driver's card: field data only — bashan-api without for=office) */
+var bshSeq=0, bshTm=null;
+function bshHitLine(h){ return esc([[h.street, h.house].filter(Boolean).join(' '), h.city].filter(Boolean).join(', '))+(h.phone?' · <span dir="ltr">'+esc(h.phone)+'</span>':'')+
+  (h.balance>0?' · חוב '+money(h.balance):'')+(h.block?' · ⛔ '+esc(String(h.block.text||'חסום').split(' — ')[0]):''); }
+async function bshSearch(q){ var my=++bshSeq, box=document.getElementById('hBshList'); if(!box) return;
+  if(q.replace(/[\s\-\/]/g,'').length<2){ box.innerHTML=''; return; }
+  box.innerHTML='<p class="hint">מחפש בבש״ן…</p>';
+  var hits=null; try{ var r=await botFetch('/api/bashan/search?q='+encodeURIComponent(q)); if(r.ok) hits=((await r.json()).hits)||[]; }catch(e){}
+  if(my!==bshSeq || !document.getElementById('hBshList')) return;
+  box.innerHTML = hits==null ? '<p class="hint">אין כרגע חיבור לבש״ן — ממלאים ידנית.</p>' : !hits.length ? '<p class="hint">לא נמצא בבש״ן. אפשר למלא ידנית.</p>' :
+    hits.map(function(h){ return '<button class="btn btn-ghost btn-sm" type="button" data-bshc="'+esc(h.cust)+'" style="display:block;width:100%;text-align:start"><b>'+esc(h.name||'ללא שם')+' · '+esc(h.cust)+'</b><br><small>'+bshHitLine(h)+'</small></button>'; }).join('')+
+    (hits.length>=10?'<p class="hint">יש עוד — לדייק את החיפוש (טלפון או מספר לקוח הכי מדויקים).</p>':''); }
+/* tap: his card from Bashan → the fields (overwritten — this is the source), and what the driver must know before he goes */
+async function bshPick(c){ var my=++bshSeq, box=document.getElementById('hBshList'), info=document.getElementById('hBshInfo'); if(!box) return;
+  box.innerHTML='<p class="hint">טוען את הכרטיס מבש״ן…</p>';
+  var k=null; try{ var r=await botFetch('/api/bashan/customer/'+encodeURIComponent(c)); if(r.ok) k=await r.json(); }catch(e){}
+  if(my!==bshSeq || !document.getElementById('hBshList')) return;
+  if(!k || !k.cust){ box.innerHTML='<p class="hint">לא הצלחתי לטעון את הכרטיס מבש״ן — נסה שוב או מלא ידנית.</p>'; return; }
+  box.innerHTML=''; draft.bsh={cust:String(k.cust), block:k.block||null};   /* not the whole card: the draft is kept on the phone for resume (Jarvis #460) */
+  var set=function(id,v){ var e=document.getElementById(id); if(e){ e.value=v||''; e.style.borderColor=''; } };
+  var ph=(k.phones||[]).filter(function(p){ return p.num; }).map(function(p){ return p.num; });
+  set('hName',k.name); set('hCust',k.cust); set('hStreet',k.street); set('hHouse',k.house); set('hEnt',k.ent); set('hApt',k.apt); set('hCity',k.city); set('hPhone',ph[0]); set('hPhone2',ph[1]);
+  var q=document.getElementById('hBsh'); if(q) q.value='';
+  var ins=k.inspection||{}, s0=(k.supplies||[])[0], L=[];
+  if(k.block) L.push('<div class="note" style="background:var(--bad-bg);color:var(--bad);font-weight:800">⛔ '+esc(k.block.text)+'</div>');
+  L.push('<div class="note">'+[
+    '💰 '+(k.balance>0?'<b>חוב '+money(k.balance)+'</b> — לגבות במקום אם אפשר':k.balance<0?'זכות '+money(-k.balance):'אין חוב'),
+    (k.discounts||[]).length ? '🏷️ הנחה: '+k.discounts.map(function(d){ return esc((d.itemDesc||'פריט '+d.item)+' '+(d.text||(d.pct?d.pct+'%':d.price?'מחיר '+money(d.price):''))); }).join(' · ') : '',
+    '🔧 '+(ins.state==='ok'?'תקנית בתוקף עד '+esc(ins.until):ins.state==='soon'?'תקנית פגה בעוד '+ins.days+' ימים':ins.state==='expired'?'<b>תקנית פגה ב־'+esc(ins.until)+'</b>':ins.state==='notNeeded'?'לא צריך תקנית':'אין תקנית רשומה'),
+    s0 ? '🛢️ אספקה אחרונה '+esc(s0.date)+' · '+esc((s0.items||[]).map(function(i){ return i.desc+(i.qty>1?' ×'+i.qty:''); }).join(', '))+(s0.paid?' · שולם':'') : ''
+  ].filter(Boolean).join('<br>')+'</div>');
+  if(info) info.innerHTML=L.join('');
+  toast('הפרטים מולאו מבש״ן — '+(k.name||k.cust)); }
+document.addEventListener('input',function(ev){ var t=ev.target; if(t && t.id==='hCust' && draft && draft.bsh && t.value.trim()!==draft.bsh.cust){ draft.bsh=null; var bi=document.getElementById('hBshInfo'); if(bi) bi.innerHTML=''; return; }   /* another customer now — the Bashan lines were his (Jarvis #460) */
+  if(!t || t.id!=='hBsh') return; clearTimeout(bshTm); var v=t.value; bshTm=setTimeout(function(){ bshSearch(v.trim()); }, 350); });
 function updHotAmt(){ var a=document.getElementById('hAmt'); if(!a||!draft||!draft.q) return;
   a.textContent=money(draft.q['1']*PRICE['1']+draft.q['2']*PRICE['2']+(draft.kit?draft.q['1']*PRICE.dep1+draft.q['2']*PRICE.dep2:0)); }
 
@@ -3351,7 +3386,11 @@ function openSheet(kind,preset){
       '<p class="err" id="fdErr" hidden></p><button class="btn btn-accent" type="button" id="fdGo">המשך לחתימה ←</button><button class="btn btn-ghost btn-sm" type="button" data-close>ביטול</button>'; } }
   if(kind==='hot'){
     draft={q:{'1':0,'2':1}, pay:'collect', pos:'map', kit:false};
-    html='<h2>הזמנה חמה</h2>'+'<button class="btn btn-ghost btn-sm" type="button" data-sheet="freedn">🧾 רק תעודת משלוח, בלי הזמנה</button>'+'<button class="btn btn-ghost btn-sm" type="button" data-sheet="task">🛠 זו מטלה, לא גז — התקנה, בדיקה, איסוף…</button>'+
+    html='<h2>הזמנה חמה</h2>'+
+    /* 🔍 Q28 (נדיר 09/12): find the customer in Bashan — tapping one fills the fields and shows his block, debt and discount */
+    (bashanOn() ? '<div class="field" id="hBshBox"><label for="hBsh">🔍 חפש לקוח בבש״ן</label><input class="inp" id="hBsh" type="search" inputmode="search" autocomplete="off" placeholder="טלפון, מספר לקוח, שם או רחוב">'+
+      '<div id="hBshList" aria-live="polite"></div><div id="hBshInfo"></div></div>' : '')+
+    '<button class="btn btn-ghost btn-sm" type="button" data-sheet="freedn">🧾 רק תעודת משלוח, בלי הזמנה</button>'+'<button class="btn btn-ghost btn-sm" type="button" data-sheet="task">🛠 זו מטלה, לא גז — התקנה, בדיקה, איסוף…</button>'+
     '<button class="btn btn-ghost btn-sm" type="button" data-sheet="task" data-preset="pickup">♻️ רק איסוף ריקים — למשל מיכל שהיה בהשאלה</button>'+
     (BOT_API && bot.status==='active' ? '<button class="btn btn-ghost btn-sm" type="button" data-sheet="inbox">📥 הודעות מהבוט'+(newCount()?' ('+newCount()+' חדשות)':'')+'</button>' : '')+
     '<button class="btn btn-ghost btn-sm" type="button" data-sheet="office">📥 מצילום של המשרד (וואטסאפ)</button>'+'<p class="hint">הזמנה שנכנסה תוך כדי סבב, או הזמנה מודפסת שקיבלת מנהג אחר. מחיר: 12 ק״ג '+money(PRICE['1'])+' · 48 ק״ג '+money(PRICE['2'])+'.</p>'+
@@ -3411,7 +3450,7 @@ function showErr(id,msg){ var e=document.getElementById(id); e.hidden=false; e.t
    and amounts are today's), and only the driver's own input is laid back on top. Photos are not kept — taken again.
    A stop that was closed or changed meanwhile (the office cancelled, another phone, a re-order) is NOT restored, and the
    confirm functions check again before writing — so an interrupted sheet can never write onto a non-pending stop. */
-var APP_VER='3.39', RESUME_LS='gazgal-ui-resume', RESUME_KINDS=['deliver','fail','hot','task','mktask','count','facility','safety','split','fuel','fault','pastecounts','close','order'];
+var APP_VER='3.40', RESUME_LS='gazgal-ui-resume', RESUME_KINDS=['deliver','fail','hot','task','mktask','count','facility','safety','split','fuel','fault','pastecounts','close','order'];
 var STOP_KINDS=['deliver','fail','safety','split'];   /* these write to one stop — restored only while it is still pending */
 var sheetKind='', sheetPreset='', sheetStop='', resumeT=null, sheetDirty=false;
 /* #220 (problems 5, 6): a sheet with something typed in it asks before it is thrown — a tap outside or Android's back; "ביטול"
@@ -3783,6 +3822,8 @@ async function confirmHot(){
   /* FEEDBACK #21: the office is the source of truth. An order that did not come from the office (bot message or
      office screenshot) waits for the office's OK — the office checks the card, the safety inspection and debt. */
   if(!bot.ackId && !draft.fromOffice){ s.needsOk=true; s.reqId='rq-'+s.id+'-'+Date.now(); s.reqSent=false; }
+  /* 🔍 Q28: picked from Bashan (and still his number) — his block goes with the stop: ⛔ on the card, in "לבדוק לפני יציאה" */
+  if(draft.bsh && String(draft.bsh.cust)===cust && draft.bsh.block) s.block=draft.bsh.block;
   botAck('added', name);
   if(s.needsOk) setTimeout(flushRequests, 300);
   addStop(s, draft.pos, name);
@@ -4404,6 +4445,7 @@ document.addEventListener('click',function(ev){
   if(ds.handto){ draft.to=ds.handto; draft.toName=ds.handname||''; press('[data-handto]',t); return; }
   if(t.id==='confirmHand'){ confirmHand(); return; }
   if(ds.safety){ draft.safety=ds.safety; press('[data-safety]',t); return; }
+  if(ds.bshc){ bshPick(ds.bshc); return; }   /* 🔍 Q28: a Bashan customer picked in the hot order */
   if(ds.hpay){ draft.pay=ds.hpay; press('[data-hpay]',t); return; }
   if(ds.hpos){ draft.pos=ds.hpos; press('[data-hpos]',t); return; }
   if(ds.rerouteafter){ var ra=byId(ds.rerouteafter); state.lastMoved=null; save(); render(); if(ra) rerouteAfter(ra); return; }
