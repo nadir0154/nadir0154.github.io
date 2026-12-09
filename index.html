@@ -507,6 +507,7 @@ function contacts(s){
   var m=note.match(/טל[׳']?\s*הזמין\s*[-–:]?\s*(0[\d-]{8,11})/); if(m) add('המזמין (מההערה)', m[1]);
   var g=note.match(/([א-ת]+)\s*[:\-]\s*([א-ת]+)\s+(0[\d-]{8,11})/); if(g) add(g[1]+' — '+g[2]+' (מההערה)', g[3]);
   (s.phones||[]).forEach(function(p,i){ if(p) add('טלפון '+(i+1), p); });
+  (s.phonesMore||[]).forEach(function(p){ add(p.label||'טלפון נוסף', p.num); });   /* 📥 every phone on the Bashan card (נדיר 09/12) */
   return out;
 }
 function intl(num){ var d=String(num).replace(/\D/g,''); return /^972/.test(d) ? d : '972'+d.replace(/^0/,''); }   /* a number already +972… stays one 972 (as the technician, #329) */
@@ -978,7 +979,7 @@ function parseJournal(pages){
         var tl=(of.tlabel||'').replace(/^=/,'').trim(), tc=(of.tcode||'').replace(/^=/,'').trim(), oid=of.order;
         if(of.orderCut){ cut=true; oid=of.order+'-'+of.cust; var dup=0; while(stops.some(function(x){ return x.id===oid+(dup?'-'+dup:''); })) dup++; if(dup) oid+='-'+dup; }
         s={id:oid, row:of.orderCut ? stops.length+1 : +of.row, cust:of.cust||'', name:of.name||'', street:of.street||'', house:of.house||'', ent:of.ent||'', apt:of.apt||'', city:'',
-           type: TYPE_BY_CODE[tc] || tl || 'באספקה', paidFlag: /ש/.test(of.paid||''), disc: parseFloat(of.disc)||0,
+           type: TYPE_BY_CODE[tc] || tl || 'באספקה', paidFlag: /ש/.test(of.paid||''), /* the PDF's own "paid" column — not SHULMA, which holds only כ / ל / empty (never ש; checked 09/12). Bashan: bashanPaid */ disc: parseFloat(of.disc)||0,
            total: parseFloat(String(of.total||'').replace(/,/g,''))||0, items:[], note:'', phones:['',''], status:'pending', result:null, hot:false};
         stops.push(s); return;
       }
@@ -1012,20 +1013,55 @@ async function importPdf(file, append){
   try{
     var res=parseJournal(await pdfLines(await file.arrayBuffer()));
     if(!res.stops.length) throw new Error('empty');
+    return await applyJournal(res, append, 'pdf');
+  }catch(e){
+    render();
+    toast('לא הצלחתי לקרוא. צריך את ״דוח הזמנות לפי יומן״ (BB-454) כ־PDF.');
+    try{ console.error(e); }catch(_){}
+    return false;
+  }
+}
+/* 🔄 checked again in Bashan (Jarvis, #453): open orders of this journal on the phone that Bashan no longer lists — cancelled
+   or moved. Nothing is removed by itself; the driver is told and asks the office. Hot orders and tasks are his own. */
+function goneFromBashan(src, jno, fresh){
+  if(src!=='bashan') return [];
+  var inB={}; (fresh||[]).forEach(function(x){ inB[x.id]=1; });
+  return state.stops.filter(function(x){ return x.journal===jno && !x.hot && x.kind!=='task' && x.status==='pending' && /^\d+$/.test(String(x.id)) && !inB[x.id]; });   /* a cut PDF's id ("order-cust") is not Bashan's (Jarvis, #454) */
+}
+/* after a cut PDF (BB-454 printed enlarged) an order's id is "partial-cust": the PDF kept only part of the number. A Bashan
+   order is that one only if the customer is the same AND its number starts or ends with the partial digits — and only when
+   exactly ONE new Bashan order fits: two candidates (124567 and 124599 for "1245") are both added. A customer with two
+   orders in the journal gets the second one (Jarvis, #454: a missing order is worse than a duplicate, so anything unsure
+   is added). */
+function cutMatcher(src, jno, fresh, have){
+  var dup={};
+  if(src==='bashan') state.stops.forEach(function(x){ var id=String(x.id); if(/^\d+$/.test(id) || !x.cust || x.journal!==jno) return;
+    var part=id.split('-')[0]; if(!/^\d+$/.test(part)) return;
+    var cand=(fresh||[]).filter(function(y){ var yid=String(y.id); return !(have||{})[yid] && y.cust===x.cust && (yid.indexOf(part)===0 || yid.slice(-part.length)===part); });
+    if(cand.length===1) dup[String(cand[0].id)]=1; });
+  return function(x){ return !!dup[String(x.id)]; };
+}
+/* one journal into the day — from the PDF or straight from Bashan (📥, #446): the same checks, the same merge */
+async function applyJournal(res, append, src){
+  {
     var tot=res.stops.reduce(function(t,x){ return t+x.total; },0);
     var check={count:res.stops.length, total:Math.round(tot*100)/100, rCount:res.sum.count, rTotal:res.sum.total,
-      itemsMissing:res.stops.filter(function(x){ return !x.items.length; }).length};
-    check.ok = (check.rCount==null || check.rCount===check.count) && (check.rTotal==null || Math.abs(check.rTotal-check.total)<0.05) && !check.itemsMissing;
+      itemsMissing:res.stops.filter(function(x){ return !x.items.length; }).length, src:src, truncated:!!res.truncated};
+    check.ok = (check.rCount==null || check.rCount===check.count) && (check.rTotal==null || Math.abs(check.rTotal-check.total)<0.05) && !check.itemsMissing && !check.truncated;
     var jno=res.meta.journal||'—';
     res.stops.forEach(function(x){ x.journal=jno; });
     var learned=learnListPrices(res.stops, res.meta.journal); if(learned.length) setTimeout(function(){ toast('💰 מחיר חדש מהיומן: '+learned.join(' · ')); }, 4000);
     if(append && state.source==='pdf'){
       var have={}; state.stops.forEach(function(x){ have[x.id]=1; });
-      var fresh2=res.stops.filter(function(x){ return !have[x.id]; }), skipped=res.stops.length-fresh2.length;
+      var cutDup=cutMatcher(src, jno, res.stops, have);
+      var fresh2=res.stops.filter(function(x){ return !have[x.id] && !cutDup(x); }), skipped=res.stops.length-fresh2.length;
+      if(src==='bashan'){ var back={}; res.stops.forEach(function(x){ back[x.id]=1; }); state.stops.forEach(function(x){ if(back[x.id]) delete x.goneBashan; }); }   /* back in the journal (Jarvis, #454) */
+      var gone=goneFromBashan(src, jno, res.stops); gone.forEach(function(x){ x.goneBashan=true; });   /* kept on the stop: told in ״לבדוק לפני יציאה״, not only a toast */
       if(!state.journals.some(function(j){ return j.no===jno; })) state.journals.push({no:jno, date:res.meta.date||'', driver:res.meta.driver||'', check:check});
       state.stops=state.stops.concat(fresh2);
       save(); closeSheet();
       toast('יומן '+jno+': נוספו '+fresh2.length+' הזמנות'+(skipped?' · '+skipped+' כבר היו':''));
+      if(gone.length) setTimeout(function(){   /* after "💰 מחיר חדש" (4 s), not under it */ toast('⚠ '+gone.length+(gone.length>1?' הזמנות כבר לא ביומן':' הזמנה כבר לא ביומן')+' בבש״ן: '+gone.slice(0,3).map(function(x){ return x.name; }).join(', ')+(gone.length>3?'…':'')+' — לברר עם המשרד'); }, 7000);
       if(!fresh2.length){ render(); return true; }
       if(state.phase==='route'){ await autoRoute(true); } else { render(); window.scrollTo(0,0); }
       return true;
@@ -1035,14 +1071,67 @@ async function importPdf(file, append){
       stops:res.stops, phase:'morning', view:'route', start:state.start||'ofakim', counts:state.counts, memory:state.memory});
     photos={}; savePhotos();
     save(); render(); window.scrollTo(0,0);
-    toast((res.cut ? '⚠ היומן הודפס מוגדל והצד הימני נחתך — מספרי ההזמנה חלקיים, ובהערות ייתכן שחסרה תחילת המשפט. ' : '')+check.ok ? 'היומן נקרא: '+check.count+' הזמנות' : 'היומן נקרא, אבל יש אי־התאמה — בדוק למטה');
+    toast((res.cut ? '⚠ היומן הודפס מוגדל והצד הימני נחתך — מספרי ההזמנה חלקיים, ובהערות ייתכן שחסרה תחילת המשפט. ' : '')+(check.ok ? 'היומן נקרא: '+check.count+' הזמנות' : 'היומן נקרא, אבל יש אי־התאמה — בדוק למטה'));   /* the ternary in brackets (Jarvis, #453): it always said "נקרא" */
     return true;
-  }catch(e){
-    render();
-    toast('לא הצלחתי לקרוא. צריך את ״דוח הזמנות לפי יומן״ (BB-454) כ־PDF.');
-    try{ console.error(e); }catch(_){}
-    return false;
   }
+}
+
+/* ================= 📥 the journal straight from Bashan (#446) =================
+   The office no longer has to print BB-454: the Worker asks bashan-api for this driver's journals of today (his own only —
+   checked on the server) and the app builds the same stops it builds from the PDF. The PDF stays as a fallback.
+   "שולם" only for an order paid in advance with a receipt (bashanPaid). A blocked card (lawsuit / safety defect) comes worded for the driver. */
+function bashanOn(){ return !!BOT_API && bot.status==='active' && bot.bashan===true; }
+async function bashanCheck(){
+  try{ var r=await botFetch('/api/pair'); if(!r.ok) return; var j=await r.json().catch(function(){ return {}; });
+    var on=j.bashan===true; if(on!==bot.bashan){ bot.bashan=on; lsSet(BSH_LS, on?1:0); if(!sheetKind) render(); } }catch(e){}
+}
+/* paid before the driver comes = an order "בהזמנה" (01) with a receipt number in Bashan. Checked 09/12 on six months of
+   orders: every 01 order has a receipt; 'כ' in "שולמה" is set mostly at the journal's closing, after the supply, and appears
+   on credit orders too — so it does not say "paid" (נדיר, 09/12: "לא כלכך בטוח"). 'כ' alone → the driver checks. */
+function bashanPaid(x){ return String(x.tcode||'')==='01' && (+x.receipt||0)>0; }
+function bashanStops(list){
+  var stops=(list||[]).map(function(x,i){
+    var extra=(x.phonesAll||[]).filter(function(p){ return p && p.num; }).map(function(p){ return {num:String(p.num), label:String(p.label||p.kind||'')}; });
+    return {id:String(x.id), row:i+1, cust:String(x.cust||''), name:x.name||'', street:x.street||'', house:x.house||'', ent:x.ent||'', apt:x.apt||'', city:x.city||'',
+      type:TYPE_BY_CODE[String(x.tcode||'')] || 'באספקה', paidFlag:bashanPaid(x), receipt:+x.receipt||0, disc:+x.disc||0, total:+x.total||0,
+      items:(x.items||[]).map(function(it){ return {code:String(it.code||''), desc:it.desc||'', qty:+it.qty||0, price:+it.price||0}; }),
+      note:x.note||'', phones:(x.phones||['','']).slice(0,2), phonesMore:extra, block:x.block||null, src:'bashan',
+      status:'pending', result:null, hot:false};
+  });
+  var cities={};
+  stops.forEach(function(x){ var g=gross(x.items,false); x.discGross = x.total ? Math.round((g-x.total)*100)/100 : 0; if(x.city) cities[x.city]=(cities[x.city]||0)+1; });
+  var topCity=Object.keys(cities).sort(function(a,b){ return cities[b]-cities[a]; })[0]||'';
+  stops.forEach(function(x){ if(!x.city){ x.city=topCity; x.cityGuess=true; } });
+  return stops;
+}
+var bshBusy=false;
+async function loadBashan(append){
+  if(bshBusy) return; bshBusy=true;
+  try{
+    var r=await botFetch('/api/bashan/journals');
+    if(!r.ok){ toast('אין כרגע חיבור לבש״ן. נסה שוב בעוד רגע, או ייבא את ה־PDF.'); return; }
+    var list=((await r.json()).journals)||[];
+    if(!list.length){ toast('אין לך היום יומן בבש״ן. אם המשרד עוד לא פתח — נסה שוב אחר כך.'); return; }
+    if(list.length>1){ bot.bshList=list; bot.bshAppend=!!append; openSheet('bashanpick'); return; }
+    await loadBashanJournal(list[0].no, append);
+  }catch(e){ toast('אין כרגע חיבור לבש״ן. נסה שוב בעוד רגע, או ייבא את ה־PDF.'); }
+  finally{ bshBusy=false; }
+}
+async function loadBashanJournal(no, append){
+  document.getElementById('app').innerHTML=topbar()+'<main><div class="loading"><div class="spin"></div>טוען את יומן '+esc(no)+' מבש״ן…</div></main>';
+  try{
+    var r=await botFetch('/api/bashan/journal/'+encodeURIComponent(no));
+    if(!r.ok){ render(); toast(r.status===404?'היומן לא נמצא בבש״ן':'אין כרגע חיבור לבש״ן. נסה שוב בעוד רגע, או ייבא את ה־PDF.'); return false; }
+    var j=await r.json(), stops=bashanStops(j.stops);
+    if(!stops.length){ render(); toast('יומן '+no+' ריק בבש״ן'); return false; }
+    var res={meta:{journal:String((j.meta&&j.meta.journal)||no), date:(j.meta&&j.meta.date)||'', driver:(j.meta&&j.meta.driver)||''},
+      stops:stops, sum:{count:(j.meta&&j.meta.expected)||null, total:null}, truncated:!!j.truncated};
+    var ok=await applyJournal(res, append || state.source==='pdf', 'bashan');
+    var bl=stops.filter(function(x){ return x.block; }).length;
+    if(bl) setTimeout(function(){ toast('⛔ '+bl+' '+(bl>1?'הזמנות ללקוחות חסומים':'הזמנה ללקוח חסום')+' — ראה ״לבדוק לפני יציאה״'); }, 3500);
+    if(j.truncated) setTimeout(function(){ toast('⚠ היומן גדול מהרגיל ולא נטען כולו. בדוק מול המשרד.'); }, 6000);
+    return ok;
+  }catch(e){ render(); toast('אין כרגע חיבור לבש״ן. נסה שוב בעוד רגע, או ייבא את ה־PDF.'); return false; }
 }
 
 /* ================= walking order on a map =================
@@ -1766,7 +1855,8 @@ async function urgentRoute(id){
    The phone is connected once: it makes a random key, and the driver approves it by sending "חבר 1234" to the bot. */
 var BOT_API = location.hostname==='localhost' ? 'http://localhost:8787' : 'https://bot.gazgal.com';
 var BOT_KEY_LS='gazgal-bot-key', INBOX_LS='gazgal-inbox';
-var bot={status:'off', inbox:[], polling:null, ackId:null, name:''};
+var BSH_LS='gazgal-bashan-on';
+var bot={status:'off', inbox:[], polling:null, ackId:null, name:'', bashan:lsGet(BSH_LS,0)===1};
 try{ bot.inbox=JSON.parse(localStorage.getItem(INBOX_LS)||'[]')||[]; }catch(e){ bot.inbox=[]; }
 try{ bot.status=localStorage.getItem('gazgal-bot-status')||'off'; }catch(e){}
 function botKey(){
@@ -1796,7 +1886,7 @@ async function pollInbox(quiet,force){
     if(newCount()!==before && !document.querySelector('.scrim')) render();
   }catch(e){ /* no signal — try again next time */ }
 }
-function startPolling(){ if(bot.polling) clearInterval(bot.polling); if(bot.moreTimer) clearInterval(bot.moreTimer); if(!BOT_API || bot.status!=='active') return; pollInbox(true); pollMore(); checkRestore(); sendLive(); syncDn(); bot.polling=setInterval(function(){ if(!document.hidden){ pollInbox(); pollOffice(); } }, 60000);
+function startPolling(){ if(bot.polling) clearInterval(bot.polling); if(bot.moreTimer) clearInterval(bot.moreTimer); if(!BOT_API || bot.status!=='active') return; bashanCheck(); pollInbox(true); pollMore(); checkRestore(); sendLive(); syncDn(); bot.polling=setInterval(function(){ if(!document.hidden){ pollInbox(); pollOffice(); } }, 60000);
   bot.moreTimer=setInterval(function(){ pollMore(); }, 180000);
   if(bot.liveTimer) clearInterval(bot.liveTimer); bot.liveTimer=setInterval(function(){ if(!document.hidden) sendLive(); }, 120000); }
 
@@ -2126,6 +2216,7 @@ function stepper(key,val,label,sub){
 function badge(s){
   if(s.kind==='task') return '<div class="collect c-verify"><span>🛠 מטלה'+(s.fake?'<small>הזמנה פיקטיבית ביומן — לא מספקים גז</small>':'')+'</span><span class="num">'+(s.fake?'':esc(taskPayText(s))+' · ')+durText(s)+'</span></div>'+
     '<div class="note" style="font-weight:800;font-size:16px">'+esc(s.task||'')+'</div>';
+  if(s.block) return '<div class="collect" style="background:var(--bad-bg);color:var(--bad)"><span>⛔ '+esc(s.block.text)+'<small>מצב הכרטיס בבש״ן</small></span><span></span></div>'+(s.needsOk?'':badgePay(s));
   if(s.needsOk) return '<div class="collect c-verify"><span>⏳ ממתין לאישור המשרד<small>לא מספקים עד שהמשרד מאשר</small></span><span>'+(s.reqSent?'נשלח':'לא נשלח')+'</span></div>'+badgePay(s);
   return badgePay(s);
 }
@@ -2141,7 +2232,7 @@ function badgePay(s){
 function listTag(s){
   var md=mode(s), a=money(totalOf(s,false));
   if(md==='task') return '<span class="tag t-info">🛠 מטלה</span>'+(isAm(s)?' <span class="tag t-warn">🌅 בבוקר</span>':'');
-  return (isAm(s)?'<span class="tag t-warn">🌅 בבוקר</span> ':'')+(noCharge(s)?'<span class="tag t-info">ללא חיוב</span>':md==='collect'?'<span class="tag t-acc num">לגבות '+a+'</span>':md==='verify'?'<span class="tag t-warn num">לוודא '+a+'</span>':md==='paid'?'<span class="tag t-ok">שולם</span>':'<span class="tag t-info">'+(md==='standing'?'הו״ק':'אשראי')+'</span>')+
+  return (s.block?'<span class="tag" style="background:var(--bad-bg);color:var(--bad)">⛔ '+esc(s.block.text.split(' — ')[0])+'</span> ':'')+(isAm(s)?'<span class="tag t-warn">🌅 בבוקר</span> ':'')+(noCharge(s)?'<span class="tag t-info">ללא חיוב</span>':md==='collect'?'<span class="tag t-acc num">לגבות '+a+'</span>':md==='verify'?'<span class="tag t-warn num">לוודא '+a+'</span>':md==='paid'?'<span class="tag t-ok">שולם</span>':'<span class="tag t-info">'+(md==='standing'?'הו״ק':'אשראי')+'</span>')+
     (s.hot?' <span class="tag t-acc">חמה</span>':'')+(s.cityGuess?' <span class="tag t-warn">יישוב משוער</span>':'')+
     (s.geoHow==='רחוב'?' <span class="tag t-info">📍 לפי הרחוב</span>':s.geoHow==='יישוב'?' <span class="tag t-warn">מיקום משוער</span>':'')+(s.geoHow==='לא נמצא'?' <span class="tag t-bad">לא נמצא במפה</span>':'');
 }
@@ -2170,7 +2261,8 @@ function journalsCard(){
         '<br><span class="muted num" style="font-size:14px">'+js.length+' הזמנות · '+h+' טופלו</span></span>'+
         '<span style="display:flex;gap:6px">'+(many && state.phase==='route'?'<button class="btn btn-ghost btn-sm" style="min-height:48px" type="button" data-activej="'+esc(j.no)+'">הצג</button>':'')+
         '<button class="btn btn-ghost btn-sm" style="min-height:48px" type="button" data-deljournal="'+esc(j.no)+'" aria-label="הסר את יומן '+esc(j.no)+'">🗑 הסר</button></span></div>'; }).join('')+
-    '<label class="filebtn">➕ הוסף יומן נוסף<input type="file" id="impAdd" accept=".pdf,application/pdf"></label>'+
+    (bashanOn() ? '<button class="btn btn-ghost btn-sm" type="button" id="bshAdd">🔄 בדוק בבש״ן הזמנות חדשות או יומן נוסף</button>' : '')+
+    '<label class="filebtn">➕ הוסף יומן נוסף (PDF)<input type="file" id="impAdd" accept=".pdf,application/pdf"></label>'+
     /* #174: the most dangerous button of the app — no longer right under "הוסף יומן": under "עוד", red */
     '<details style="margin-top:14px"><summary class="muted" style="cursor:pointer">עוד…</summary><button class="btn btn-ghost btn-sm" style="color:var(--bad);border-color:var(--bad);margin-top:10px" type="button" data-sheet="resetday">↺ נקה הכל ותתחיל מחדש</button></details></section>';
 }
@@ -2215,7 +2307,8 @@ window.addEventListener('online', function(){ flushClock(); }); setTimeout(flush
 function viewEmpty(){
   return '<main><div class="hero"><span class="eyebrow">בוקר</span><h1>בוקר טוב</h1></div>'+clockCard()+
   '<section class="card center" style="justify-items:center"><span style="font-size:42px" aria-hidden="true">📄</span><h3>אין כרגע יומן טעון</h3>'+
-  '<p class="muted" style="margin:0">מייבאים את ה־PDF של ״דוח הזמנות לפי יומן״ מבש״ן. הקובץ נקרא בטלפון ולא נשלח לשום מקום.</p>'+
+  (bashanOn() ? '<p class="muted" style="margin:0">היומן של היום נטען ישר מבש״ן, בלי להדפיס.</p><button class="btn btn-accent" type="button" id="bshLoad" style="width:100%">📥 טען יומן מבש״ן</button><p class="hint" style="margin:0">אין חיבור? אפשר עדיין לייבא את ה־PDF:</p>'
+    : '<p class="muted" style="margin:0">מייבאים את ה־PDF של ״דוח הזמנות לפי יומן״ מבש״ן. הקובץ נקרא בטלפון ולא נשלח לשום מקום.</p>')+
   '<label class="filebtn big" style="width:100%">📄 ייבוא יומן מבש״ן (PDF)<input type="file" id="imp" accept=".pdf,application/pdf"></label>'+pdfHint()+'</section>'+
   '<section class="card"><div class="sec" style="margin:0"><h3>ספירת מלאי</h3><span class="muted num">'+state.counts.length+' היום</span></div>'+
   '<button class="btn btn-ghost btn-sm" type="button" data-sheet="count">+ ספירה חדשה</button>'+countsList()+'</section>'+
@@ -2230,23 +2323,23 @@ function viewMorning(){
     s.items.forEach(function(i){ if(q[i.code]!=null) q[i.code]+=i.qty; else other+=i.qty; });
     if(mode(s)==='collect') col+=totalOf(s,false);
     if(mode(s)==='verify'){ ver++; }
-    if(s.cityGuess || /פיקטיבית/.test(s.note||'') || mode(s)==='verify') warn.push(s);
+    if(s.block || (s.goneBashan && s.status==='pending') || s.cityGuess || /פיקטיבית/.test(s.note||'') || mode(s)==='verify') warn.push(s);
   });
   var ck=state.check;
   return '<main>'+
   '<div class="hero"><span class="eyebrow">בוקר</span><h1>בוקר טוב'+(firstName()?', '+esc(firstName()):'')+'</h1></div>'+clockCard()+
   '<section class="card"><div class="sec" style="margin:0"><h3>יומן '+esc(state.journal)+'</h3>'+(state.source==='pdf'?'<span class="tag t-ok">מבש״ן</span>':'<span class="tag t-warn">לדוגמה</span>')+'</div>'+
-  (ck ? (ck.ok ? '<div class="okbox">✓ נקראו '+ck.count+' הזמנות · '+money(ck.total)+' — תואם לסיכום בתחתית הדוח</div>'
+  (ck ? (ck.ok ? '<div class="okbox">✓ נקראו '+ck.count+' הזמנות · '+money(ck.total)+(ck.src==='bashan'?' — ישר מבש״ן':' — תואם לסיכום בתחתית הדוח')+'</div>'
               : '<div class="note">⚠ נקראו '+ck.count+' הזמנות · '+money(ck.total)+(ck.rCount!=null?' · בדוח: '+ck.rCount+' הזמנות · '+money(ck.rTotal):'')+(ck.itemsMissing?' · '+ck.itemsMissing+' הזמנות בלי פריט':'')+'. בדוק מול הדף המודפס.</div>') : '')+
   '<div class="grid2"><div class="kpi"><span class="v num">'+state.stops.length+'</span><span class="k">עצירות</span></div>'+
   '<div class="kpi"><span class="v num">'+money(col)+'</span><span class="k">לגבות בשטח'+(ver?' + '+ver+' לוודא':'')+'</span></div>'+
   '<div class="kpi"><span class="v num">'+q['1']+'</span><span class="k">בלונים 12 ק״ג</span></div>'+
   '<div class="kpi"><span class="v num">'+q['2']+'</span><span class="k">בלונים 48 ק״ג'+(other?' · +'+other+' אחר':'')+'</span></div></div>'+
-  (state.source==='pdf' ? '' : '<label class="filebtn big">📄 ייבוא יומן מבש״ן (PDF)<input type="file" id="imp" accept=".pdf,application/pdf"></label>')+
+  (state.source==='pdf' ? '' : (bashanOn()?'<button class="btn btn-accent" type="button" id="bshLoad">📥 טען יומן מבש״ן</button>':'')+'<label class="filebtn big">📄 ייבוא יומן מבש״ן (PDF)<input type="file" id="imp" accept=".pdf,application/pdf"></label>')+
   '<p class="hint">בוחרים את ה־PDF של ״דוח הזמנות לפי יומן״. הקובץ נקרא בטלפון ולא נשלח לשום מקום. יומן ראשון מחליף את הדוגמה; ״הוסף יומן״ מצרף עוד יומן לאותו יום.</p>'+
   pdfHint()+'</section>'+botCard()+journalsCard()+
   (warn.length?'<section class="card"><div class="sec" style="margin:0"><h3>לבדוק לפני יציאה</h3><span class="tag t-warn num">'+warn.length+'</span></div><div class="list">'+
-    warn.map(function(s){ var why=[]; if(mode(s)==='verify') why.push(/שולם/.test(s.note||'')?'״שולם״ בהערה':'לא מסומן כשולם'); if(s.cityGuess) why.push('אין יישוב ביומן — הונח '+s.city); if(/פיקטיבית/.test(s.note||'')) why.push('הזמנה פיקטיבית');
+    warn.map(function(s){ var why=[]; if(s.block) why.push('⛔ '+s.block.text); if(s.goneBashan && s.status==='pending') why.push('⚠ כבר לא ביומן בבש״ן — לברר עם המשרד'); if(mode(s)==='verify') why.push(/שולם/.test(s.note||'')?'״שולם״ בהערה':'לא מסומן כשולם'); if(s.cityGuess) why.push('אין יישוב ביומן — הונח '+s.city); if(/פיקטיבית/.test(s.note||'')) why.push('הזמנה פיקטיבית');
       return '<div class="li" style="box-shadow:none;background:var(--surface-2)"><span class="n num">'+s.row+'</span><div><div class="t">'+esc(s.name)+'</div><div class="s">'+esc(why.join(' · '))+'</div></div><span></span></div>'; }).join('')+
   '</div></section>':'')+
   '<section class="card"><div class="sec" style="margin:0"><h3>ספירת מלאי</h3><span class="muted num">'+state.counts.length+' היום</span></div>'+
@@ -3055,6 +3148,12 @@ function openSheet(kind,preset){
       (dj===state.journal && state.journals.length>1 ? '<p class="hint">זה היומן הראשי — הבא בתור יהפוך לראשי.</p>' : '')+
       '<button class="btn btn-bad" type="button" id="confirmDelJournal">כן, הסר את היומן</button><button class="btn btn-ghost btn-sm" type="button" data-close>ביטול</button>';
   }
+  if(kind==='bashanpick'){
+    var have={}; (state.journals||[]).forEach(function(j){ have[j.no]=1; });
+    html='<h2>איזה יומן לטעון?</h2><p class="muted" style="margin:0">יש לך היום '+(bot.bshList||[]).length+' יומנים בבש״ן.</p><div class="list">'+
+      (bot.bshList||[]).map(function(j){ return '<button type="button" class="li" data-bshj="'+esc(j.no)+'"><span class="n">📥</span><div><div class="t num">יומן '+esc(j.no)+'</div><div class="s num">'+esc(j.count||0)+' הזמנות'+(have[j.no]?' · כבר טעון — יתווספו רק חדשות':'')+'</div></div><span></span></button>'; }).join('')+
+      '</div><button class="btn btn-ghost btn-sm" type="button" data-close>ביטול</button>';
+  }
   if(kind==='resetday'){
     var hd=done().filter(function(x){ return x.status==='delivered'; }), ct=cashTotals();
     html='<h2>לנקות הכל ולהתחיל מחדש?</h2><p style="margin:0">היומנים, ההזמנות והסימונים של היום יימחקו, ואפשר לייבא יומן מחדש. <b>ספירות המלאי ומה שנשמר על חניות — נשארים.</b></p>'+
@@ -3312,7 +3411,7 @@ function showErr(id,msg){ var e=document.getElementById(id); e.hidden=false; e.t
    and amounts are today's), and only the driver's own input is laid back on top. Photos are not kept — taken again.
    A stop that was closed or changed meanwhile (the office cancelled, another phone, a re-order) is NOT restored, and the
    confirm functions check again before writing — so an interrupted sheet can never write onto a non-pending stop. */
-var APP_VER='3.38', RESUME_LS='gazgal-ui-resume', RESUME_KINDS=['deliver','fail','hot','task','mktask','count','facility','safety','split','fuel','fault','pastecounts','close','order'];
+var APP_VER='3.39', RESUME_LS='gazgal-ui-resume', RESUME_KINDS=['deliver','fail','hot','task','mktask','count','facility','safety','split','fuel','fault','pastecounts','close','order'];
 var STOP_KINDS=['deliver','fail','safety','split'];   /* these write to one stop — restored only while it is still pending */
 var sheetKind='', sheetPreset='', sheetStop='', resumeT=null, sheetDirty=false;
 /* #220 (problems 5, 6): a sheet with something typed in it asks before it is thrown — a tap outside or Android's back; "ביטול"
@@ -4197,6 +4296,9 @@ document.addEventListener('click',function(ev){
   if(ds.offsame){ if(draft && draft.match){ draft.match.other=false; var ob=document.getElementById('offBox'); if(ob) ob.innerHTML=officeResultHtml(); } return; }
   if(ds.offnew){ var of=draft.f, om=draft.msg; officeIn=null; openSheet('hot'); draft.fromOffice=true; fillHot(of,om); return; }
   if(ds.jrload){ loadOfficeJournal(ds.jrload); return; }
+  if(t.id==='bshLoad'){ loadBashan(false); return; }
+  if(t.id==='bshAdd'){ loadBashan(true); return; }
+  if(ds.bshj){ var ap=!!bot.bshAppend; closeSheet(); loadBashanJournal(ds.bshj, ap); return; }
   if(t.id==='restoreDay'){ restoreDay(); return; }
   if(t.id==='okByPhone'){ var who=(document.getElementById('okWho').value||'').trim(), sp=byId(draft.stop);
     if(!who){ showErr('okErr','כתוב מי במשרד אישר.'); return; }
