@@ -1021,6 +1021,19 @@ async function importPdf(file, append){
     return false;
   }
 }
+/* 💳 loaded again from Bashan (נדיר 10/12): an order already on the phone, not yet delivered, that Bashan now shows paid in advance
+   (01 + a receipt — paid at the office after the first load, or a journal loaded before the service sent receipts) becomes
+   "שולם" on the phone too. Only ever up: a stop the phone already holds as paid is never made unpaid by a reload. */
+function paidRefresh(src, fresh){
+  if(src!=='bashan') return 0;
+  var byId={}; (fresh||[]).forEach(function(x){ byId[String(x.id)]=x; }); var n=0;
+  state.stops.forEach(function(x){ var b=byId[String(x.id)];
+    if(b && b.paidFlag && !x.paidFlag && x.status==='pending' && !x.hot && x.kind!=='task'){ x.paidFlag=true; x.receipt=b.receipt||x.receipt||0; n++;
+      splitKids(x).forEach(function(k){ k.paidFlag=true; k.receipt=x.receipt; }); } });   /* an order split in two points: both paid, or the driver collects twice (Jarvis, #476) */
+  return n;
+}
+/* the open points split off this order (splitOf = its id) — not a hot order, not a task */
+function splitKids(s){ return state.stops.filter(function(k){ return k!==s && k.splitOf===s.id && k.status==='pending' && !k.hot && k.kind!=='task'; }); }
 /* 🔄 checked again in Bashan (Jarvis, #453): open orders of this journal on the phone that Bashan no longer lists — cancelled
    or moved. Nothing is removed by itself; the driver is told and asks the office. Hot orders and tasks are his own. */
 function goneFromBashan(src, jno, fresh){
@@ -1057,10 +1070,11 @@ async function applyJournal(res, append, src){
       var fresh2=res.stops.filter(function(x){ return !have[x.id] && !cutDup(x); }), skipped=res.stops.length-fresh2.length;
       if(src==='bashan'){ var back={}; res.stops.forEach(function(x){ back[x.id]=1; }); state.stops.forEach(function(x){ if(back[x.id]) delete x.goneBashan; }); }   /* back in the journal (Jarvis, #454) */
       var gone=goneFromBashan(src, jno, res.stops); gone.forEach(function(x){ x.goneBashan=true; });   /* kept on the stop: told in ״לבדוק לפני יציאה״, not only a toast */
+      var nowPaid=paidRefresh(src, res.stops);
       if(!state.journals.some(function(j){ return j.no===jno; })) state.journals.push({no:jno, date:res.meta.date||'', driver:res.meta.driver||'', check:check});
       state.stops=state.stops.concat(fresh2);
       save(); closeSheet();
-      toast('יומן '+jno+': נוספו '+fresh2.length+' הזמנות'+(skipped?' · '+skipped+' כבר היו':''));
+      toast('יומן '+jno+': נוספו '+fresh2.length+' הזמנות'+(skipped?' · '+skipped+' כבר היו':'')+(nowPaid?' · 💳 '+nowPaid+' סומנו ששולמו מראש':''));
       if(gone.length) setTimeout(function(){   /* after "💰 מחיר חדש" (4 s), not under it */ toast('⚠ '+gone.length+(gone.length>1?' הזמנות כבר לא ביומן':' הזמנה כבר לא ביומן')+' בבש״ן: '+gone.slice(0,3).map(function(x){ return x.name; }).join(', ')+(gone.length>3?'…':'')+' — לברר עם המשרד'); }, 7000);
       if(!fresh2.length){ render(); return true; }
       if(state.phase==='route'){ await autoRoute(true); } else { render(); window.scrollTo(0,0); }
@@ -1840,6 +1854,17 @@ async function bshSearch(q){ var my=++bshSeq, box=document.getElementById('hBshL
   box.innerHTML = hits==null ? '<p class="hint">אין כרגע חיבור לבש״ן — ממלאים ידנית.</p>' : !hits.length ? '<p class="hint">לא נמצא בבש״ן. אפשר למלא ידנית.</p>' :
     hits.map(function(h){ return '<button class="btn btn-ghost btn-sm" type="button" data-bshc="'+esc(h.cust)+'" style="display:block;width:100%;text-align:start"><b>'+esc(h.name||'ללא שם')+' · '+esc(h.cust)+'</b><br><small>'+bshHitLine(h)+'</small></button>'; }).join('')+
     (hits.length>=10?'<p class="hint">יש עוד — לדייק את החיפוש (טלפון או מספר לקוח הכי מדויקים).</p>':''); }
+/* ⛔ 💰 🏷️ 🔧 🛢️ — what the driver must know about a customer, from his Bashan card (the hot order and 👤 כרטיס לקוח) */
+function bshLines(k, noLast){   /* noLast: the card lists the supplies itself */
+  var ins=k.inspection||{}, s0=(k.supplies||[])[0], L=[];
+  if(k.block) L.push('<div class="note" style="background:var(--bad-bg);color:var(--bad);font-weight:800">⛔ '+esc(String(k.block.text||'חסום'))+'</div>');
+  L.push('<div class="note">'+[
+    '💰 '+(k.balance>0?'<b>חוב '+money(k.balance)+'</b> — לגבות במקום אם אפשר':k.balance<0?'זכות '+money(-k.balance):'אין חוב'),
+    (k.discounts||[]).length ? '🏷️ הנחה: '+k.discounts.map(function(d){ return esc((d.itemDesc||'פריט '+d.item)+' '+(d.text||(d.pct?d.pct+'%':d.price?'מחיר '+money(d.price):''))); }).join(' · ') : '',
+    '🔧 '+(ins.state==='ok'?'תקנית בתוקף עד '+esc(ins.until):ins.state==='soon'?'תקנית פגה בעוד '+(Number(ins.days)||0)+' ימים':ins.state==='expired'?'<b>תקנית פגה ב־'+esc(ins.until)+'</b>':ins.state==='notNeeded'?'לא צריך תקנית':'אין תקנית רשומה'),
+    s0 && !noLast ? '🛢️ אספקה אחרונה '+esc(s0.date)+' · '+esc((s0.items||[]).map(function(i){ return i.desc+(i.qty>1?' ×'+i.qty:''); }).join(', '))+(s0.paid?' · שולם':'') : ''
+  ].filter(Boolean).join('<br>')+'</div>');
+  return L.join(''); }
 /* tap: his card from Bashan → the fields (overwritten — this is the source), and what the driver must know before he goes */
 async function bshPick(c){ var my=++bshSeq, box=document.getElementById('hBshList'), info=document.getElementById('hBshInfo'); if(!box) return;
   box.innerHTML='<p class="hint">טוען את הכרטיס מבש״ן…</p>';
@@ -1851,18 +1876,35 @@ async function bshPick(c){ var my=++bshSeq, box=document.getElementById('hBshLis
   var ph=(k.phones||[]).filter(function(p){ return p.num; }).map(function(p){ return p.num; });
   set('hName',k.name); set('hCust',k.cust); set('hStreet',k.street); set('hHouse',k.house); set('hEnt',k.ent); set('hApt',k.apt); set('hCity',k.city); set('hPhone',ph[0]); set('hPhone2',ph[1]);
   var q=document.getElementById('hBsh'); if(q) q.value='';
-  var ins=k.inspection||{}, s0=(k.supplies||[])[0], L=[];
-  if(k.block) L.push('<div class="note" style="background:var(--bad-bg);color:var(--bad);font-weight:800">⛔ '+esc(k.block.text)+'</div>');
-  L.push('<div class="note">'+[
-    '💰 '+(k.balance>0?'<b>חוב '+money(k.balance)+'</b> — לגבות במקום אם אפשר':k.balance<0?'זכות '+money(-k.balance):'אין חוב'),
-    (k.discounts||[]).length ? '🏷️ הנחה: '+k.discounts.map(function(d){ return esc((d.itemDesc||'פריט '+d.item)+' '+(d.text||(d.pct?d.pct+'%':d.price?'מחיר '+money(d.price):''))); }).join(' · ') : '',
-    '🔧 '+(ins.state==='ok'?'תקנית בתוקף עד '+esc(ins.until):ins.state==='soon'?'תקנית פגה בעוד '+ins.days+' ימים':ins.state==='expired'?'<b>תקנית פגה ב־'+esc(ins.until)+'</b>':ins.state==='notNeeded'?'לא צריך תקנית':'אין תקנית רשומה'),
-    s0 ? '🛢️ אספקה אחרונה '+esc(s0.date)+' · '+esc((s0.items||[]).map(function(i){ return i.desc+(i.qty>1?' ×'+i.qty:''); }).join(', '))+(s0.paid?' · שולם':'') : ''
-  ].filter(Boolean).join('<br>')+'</div>');
-  if(info) info.innerHTML=L.join('');
+  if(info) info.innerHTML=bshLines(k);
   toast('הפרטים מולאו מבש״ן — '+(k.name||k.cust)); }
 document.addEventListener('input',function(ev){ var t=ev.target; if(t && t.id==='hCust' && draft && draft.bsh && t.value.trim()!==draft.bsh.cust){ draft.bsh=null; var bi=document.getElementById('hBshInfo'); if(bi) bi.innerHTML=''; return; }   /* another customer now — the Bashan lines were his (Jarvis #460) */
   if(!t || t.id!=='hBsh') return; clearTimeout(bshTm); var v=t.value; bshTm=setTimeout(function(){ bshSearch(v.trim()); }, 350); });
+/* 👤 Q3/Q4 (נדיר 09/12): the customer's card from Bashan, on every stop. Live when there is reception; a card opened today is kept
+   on the phone for the day (no reception → that copy, with its time), and gone the next day. Only the driver's card — no mails, receipts or office fields. */
+var BC_LS='gazgal-bcard';
+function bcCustOf(s){ var n=String(custNo(s)||'').trim(); return /^\d{1,5}$/.test(n) && +n ? String(+n) : ''; }
+function bcBtn(s){ return bashanOn() && bcCustOf(s) ? '<button class="linkish" type="button" data-sheet="bcard" data-preset="'+esc(s.id)+'" style="display:inline;padding:0 6px">👤 כרטיס לקוח</button>' : ''; }
+function bcStore(){ var o=null; try{ o=JSON.parse(localStorage.getItem(BC_LS)||'null'); }catch(e){}
+  if(!o || o.day!==todayStr()){ o={day:todayStr(), cards:{}}; try{ localStorage.setItem(BC_LS, JSON.stringify(o)); }catch(e){} } return o; }
+function bcKeep(k){ var o=bcStore(); o.cards[String(k.cust)]={at:Date.now(), k:k};
+  var ks=Object.keys(o.cards); if(ks.length>80) ks.sort(function(a,b){ return o.cards[a].at-o.cards[b].at; }).slice(0, ks.length-80).forEach(function(c){ delete o.cards[c]; });
+  try{ localStorage.setItem(BC_LS, JSON.stringify(o)); }catch(e){} }
+function bcHtml(k, at, off){
+  var hm=new Date(at).toLocaleTimeString('he-IL',{hour:'2-digit',minute:'2-digit'}), ph=(k.phones||[]).filter(function(p){ return p.num; });
+  return '<p class="hint" style="margin:0">'+(off?'📵 אין קליטה — ':'🟢 ')+'מבש״ן, נכון ל־'+hm+' · צרכן <span class="num">'+esc(k.cust)+'</span></p>'+
+    '<div class="addr">'+esc([[k.street,k.house].filter(Boolean).join(' '), k.ent?'כניסה '+k.ent:'', k.floor?'קומה '+k.floor:'', k.apt?'דירה '+k.apt:''].filter(Boolean).join(', '))+'<span class="city">'+esc(k.city||'')+'</span></div>'+
+    bshLines(k, true)+
+    (ph.length ? '<div class="list">'+ph.map(function(p){ return '<a class="btn btn-ghost btn-sm" style="text-decoration:none;justify-content:space-between" href="tel:'+esc(String(p.num).replace(/[^\d+]/g,''))+'"><span>'+esc(p.label||p.kind||'טלפון')+'</span><span class="num" dir="ltr">'+esc(p.num)+'</span></a>'; }).join('')+'</div>' : '')+
+    ((k.supplies||[]).length ? '<div class="note"><b>🛢️ אספקות אחרונות</b>'+(k.pace?' · בערך כל '+(Number(k.pace)||0)+' ימים':'')+'<br>'+k.supplies.map(function(x){ return esc(x.date)+' · '+esc((x.items||[]).map(function(i){ return i.desc+(i.qty>1?' ×'+i.qty:''); }).join(', '))+(x.total?' · '+money(x.total):'')+(x.paid?' · שולם':''); }).join('<br>')+'</div>' : '')+
+    (k.truncated?'<p class="hint">יש עוד בכרטיס — המשרד רואה הכול.</p>':''); }
+var bcSeq=0;
+async function bcLoad(cust){ var my=++bcSeq, box=document.getElementById('bcBody'); if(!box) return;
+  var kept=bcStore().cards[cust]; if(kept) box.innerHTML=bcHtml(kept.k, kept.at, false)+'<p class="hint">מרענן מבש״ן…</p>';
+  var k=null; try{ var r=await botFetch('/api/bashan/customer/'+encodeURIComponent(cust)); if(r.ok) k=await r.json(); }catch(e){}
+  box=document.getElementById('bcBody'); if(my!==bcSeq || !box) return;
+  if(k && k.cust){ bcKeep(k); box.innerHTML=bcHtml(k, Date.now(), false); return; }
+  box.innerHTML = kept ? bcHtml(kept.k, kept.at, true) : '<p class="hint">אין כרגע חיבור לבש״ן, ואין עותק מהיום בטלפון. נסה שוב כשיש קליטה, או התקשר למשרד.</p>'; }
 function updHotAmt(){ var a=document.getElementById('hAmt'); if(!a||!draft||!draft.q) return;
   a.textContent=money(draft.q['1']*PRICE['1']+draft.q['2']*PRICE['2']+(draft.kit?draft.q['1']*PRICE.dep1+draft.q['2']*PRICE.dep2:0)); }
 
@@ -1996,7 +2038,7 @@ async function pollEdits(){
       var s=state.stops.filter(function(x){ return String(x.orderNo||(x.hot?'':x.id))===String(e.o) && (!e.c || custNo(x)===e.c || !custNo(x)); })[0]; if(!s) return;
       var at=new Date(e.at||Date.now()).toLocaleTimeString('he-IL',{hour:'2-digit',minute:'2-digit'}), who=(e.by||'המשרד')+' '+at;
       if(e.paid){ s.officePaid={a:e.paid.a||0, how:e.paid.how||'', by:who};
-        if(s.status==='pending'){ s.paidFlag=true; msgs.push('💳 '+s.name+' — שולם במשרד, לא גובים'); }
+        if(s.status==='pending'){ s.paidFlag=true; splitKids(s).forEach(function(k){ k.paidFlag=true; k.officePaid=s.officePaid; }); msgs.push('💳 '+s.name+' — שולם במשרד, לא גובים'); }   /* the split's other points too (Jarvis, #476) */
         else msgs.push('⚠ '+s.name+' — המשרד רשם ששולם במשרד, אבל כבר סגרת את העצירה. לבדוק עם המשרד שלא נגבה פעמיים.'); }
       if(e.note){ s.note=(s.note?s.note+' · ':'')+'משרד ('+who+'): '+e.note; msgs.push('📝 '+s.name+': '+e.note); }
       if(e.cancel && s.status==='pending'){ s.status='failed'; s.items.forEach(function(i){ i.actual=0; });
@@ -2405,7 +2447,7 @@ function viewRoute(){
     out+='<section class="card next" aria-label="העצירה הבאה">'+
       '<span class="eyebrow">העצירה הבאה · '+(d.length+1)+' מתוך '+state.stops.length+(c.hot?' · הזמנה חמה':'')+(c.id && !c.hot?' · הזמנה '+esc(c.id):'')+'</span>'+
       '<div class="name">'+esc(c.name)+(c.point?' <span class="tag t-info">📍 '+esc(c.point)+'</span>':'')+'</div>'+
-      (custNo(c)||c.fromJournal ? '<div class="custline num">'+(custNo(c)?'צרכן <b>'+esc(custNo(c))+'</b>':'')+(c.fromJournal?' · <span class="tag t-warn">מיומן '+esc(c.fromJournal)+'</span>':'')+'</div>' : '')+
+      (custNo(c)||c.fromJournal ? '<div class="custline num">'+(custNo(c)?'צרכן <b>'+esc(custNo(c))+'</b>'+bcBtn(c):'')+(c.fromJournal?' · <span class="tag t-warn">מיומן '+esc(c.fromJournal)+'</span>':'')+'</div>' : '')+
       '<div class="addr">'+esc(addr(c))+'<span class="city">'+esc(c.city)+(c.cityGuess?' ?':'')+(c.hood?' · '+esc(c.hood):'')+'</span></div>'+
       debtHtml(c)+badge(c)+pills(c)+
       (c.note?'<div class="note">📝 '+esc(c.note)+'</div>':'')+
@@ -2436,11 +2478,13 @@ function viewRoute(){
     out+='<section><div class="sec"><h3>הושלמו · <span class="muted num">'+d.length+'</span></h3></div><div class="list">'+
     d.slice().reverse().map(function(s){ var r=s.result||{}, py=r.payment;
       var tg = s.status==='delivered'
-        ? '<span class="tag t-ok">סופק'+(py && py.method!=='none' ? ' · '+esc(PAY[py.method])+(py.method==='prepaid'?'':' '+money(py.amount)) : '')+'</span>'+(r.disc?' <span class="tag t-warn">הנחה</span>':'')+(s.dn?' <span class="tag t-info">🧾 '+dnNo(s.dn.no)+'</span>':'')
+        ? '<span class="tag t-ok">סופק'+(py && py.method!=='none' ? ' · '+esc(PAY[py.method])+(py.method==='prepaid'?'':' '+money(py.amount)) : '')+'</span>'+(r.disc?' <span class="tag t-warn">הנחה</span>':'')+(s.dn?' <span class="tag t-info">🧾 '+dnNo(s.dn.no)+'</span>':'')+(s.docreq?' <span class="tag t-info">📨 '+(s.docreq.sent?'נשלח ללקוח':'ביקש '+esc(s.docreq.what||''))+'</span>':'')
         : r.handId ? '<span class="tag t-info">🤝 '+esc(r.reason||'')+' · '+esc(handStateText(r))+'</span>'
         : r.cancelled ? '<span class="tag t-warn">בוטל ע״י המשרד</span>' : '<span class="tag t-bad">לא סופק · '+esc(r.reason||'')+'</span>';
+      /* 📨 the customer asks for an invoice / a receipt (נדיר 10/12): sent to him when Bashan makes it */
+      var rqB = s.status==='delivered' && s.kind!=='task' && bashanOn() && /^\d{1,5}$/.test(String(s.cust||'')) ? '<button class="ic" type="button" data-sheet="docreq" data-preset="'+esc(s.id)+'" aria-label="חשבונית או קבלה במייל ל'+esc(s.name)+'"'+(s.docreq?' style="border-color:var(--info)"':'')+'>📨</button>' : '';
       var dnB = s.status==='delivered' && s.kind!=='task' ? '<button class="ic" type="button" data-sheet="dn" data-preset="'+esc(s.id)+'" aria-label="תעודת משלוח ל'+esc(s.name)+'"'+(s.dn?' style="border-color:var(--info)"':'')+'>🧾</button>' : '';
-      return '<div class="li done-li"><span class="n">'+(s.status==='delivered'?'✓':'✕')+'</span><div><div class="t">'+esc(s.name)+'</div><div style="margin-top:4px">'+tg+'</div></div><div class="ctl">'+dnB+'<button class="ic" type="button" data-reopen="'+s.id+'" aria-label="פתח מחדש את '+esc(s.name)+'">↺</button></div></div>';
+      return '<div class="li done-li"><span class="n">'+(s.status==='delivered'?'✓':'✕')+'</span><div><div class="t">'+esc(s.name)+'</div><div style="margin-top:4px">'+tg+'</div></div><div class="ctl">'+rqB+dnB+'<button class="ic" type="button" data-reopen="'+s.id+'" aria-label="פתח מחדש את '+esc(s.name)+'">↺</button></div></div>';
     }).join('')+'</div></section>';
   }
   return out+'</main>';
@@ -3027,6 +3071,7 @@ async function closeDay(){
     if(R.eve){ try{ localStorage.setItem('gazgal-last-close', JSON.stringify({date:dayOf(), v:R.eve.v, journal:state.journal, plate:state.truck||''})); }catch(e){} }
   }
   state=migrate(fresh()); state.memory=mem; state.start=start; photos={}; savePhotos(); save();
+  try{ localStorage.removeItem(BC_LS); }catch(e){}   /* 👤 the day's Bashan cards go with the day (Q4) */
   sendLive(true); setTimeout(flushOutbox, 1500);
 }
 function viewHistory(){
@@ -3240,11 +3285,14 @@ function openSheet(kind,preset){
   }
   if(kind==='split'){ html=splitSheet(c); }
   if(kind==='handover'){ html=handSheet(c); }
+  if(kind==='bcard'){ var bcc=bcCustOf(c);
+    html='<h2>👤 '+esc(c.name||'כרטיס לקוח')+'</h2><div id="bcBody"><p class="hint">טוען מבש״ן…</p></div><button class="btn btn-ghost btn-sm" type="button" data-close>סגור</button>';
+    setTimeout(function(){ if(bcc) bcLoad(bcc); }, 0); }
   if(kind==='peek'){
     var pk=c, pkp=parkOf(pk);
     html='<h2>'+esc(pk.name)+(pk.point?' · 📍 '+esc(pk.point):'')+'</h2>'+
       '<div class="addr">'+esc(addr(pk))+'<span class="city">'+esc(pk.city)+'</span></div>'+
-      (custNo(pk)?'<div class="custline num" style="margin:0">צרכן <b>'+esc(custNo(pk))+'</b>'+(pk.id && !pk.hot?' · הזמנה '+esc(pk.id):'')+'</div>':'')+
+      (custNo(pk)?'<div class="custline num" style="margin:0">צרכן <b>'+esc(custNo(pk))+'</b>'+bcBtn(pk)+(pk.id && !pk.hot?' · הזמנה '+esc(pk.id):'')+'</div>':'')+
       badge(pk)+pills(pk)+(pk.note?'<div class="note">📝 '+esc(pk.note)+'</div>':'')+(pkp?'<div class="mem"><b>📍 חנייה</b><span>'+esc(pkp)+'</span></div>':'')+
       actsHtml(pk)+(pk.kind==='task'?'':splitBtn(pk))+taskBtn(pk)+handBtn(pk)+amBtn(pk)+
       '<div class="grid2"><button class="btn btn-accent btn-sm" type="button" data-first="'+esc(pk.id)+'">⤒ עבור עכשיו</button><button class="btn btn-bad btn-sm" type="button" data-urgent="'+esc(pk.id)+'">🚨 דחוף</button></div>'+
@@ -3429,6 +3477,14 @@ function openSheet(kind,preset){
       : '<h2>להתחיל יום חדש?</h2><p style="margin:0">זה יומן לדוגמה, אז אין מה לשמור. הערות החנייה נשמרות.</p>'+
         '<button class="btn btn-bad" type="button" id="confirmReset">כן, התחל יום חדש</button><button class="btn btn-ghost btn-sm" type="button" data-close>ביטול</button>';
   }
+  if(kind==='docreq' && c){
+    html='<h2>📨 חשבונית / קבלה ללקוח</h2><p class="muted" style="margin:0">'+esc(c.name)+' · לקוח <span class="num">'+esc(c.cust)+'</span></p>'+
+      '<div class="field"><span class="lbl">מה הלקוח מבקש</span><div class="chips" role="group" aria-label="מה לשלוח"><button type="button" class="chip" data-drqk="inv" aria-pressed="true">🧾 חשבונית</button><button type="button" class="chip" data-drqk="rcpt" aria-pressed="true">🧾 קבלה</button></div></div>'+
+      '<div class="field" id="drqMail"><p class="hint" style="margin:0">בודק אם יש מייל בכרטיס בבש״ן…</p></div><div id="drqToday"></div>'+
+      '<p class="hint">החשבונית והקבלה נוצרות בבש״ן, בדרך כלל בסגירת היומן. המערכת שולחת אותן ללקוח במייל ברגע שהן נוצרות, והמשרד רואה את הבקשה בכרטיס הלקוח.</p>'+
+      '<p class="note" id="drqErr" role="status" hidden></p>'+
+      '<button class="btn btn-accent" type="button" id="drqSend">📨 שלח בקשה</button><button class="btn btn-ghost btn-sm" type="button" data-close>ביטול</button>';
+  }
   document.getElementById('sheetRoot').innerHTML='<div class="scrim" data-scrim><div class="sheet" role="dialog" aria-modal="true"><div class="grab"></div>'+html+'</div></div>';
   sheetDirty=false; if(histPend){ histPend=false; histSheet=true; } else if(!histSheet){ pushHist('sheet'); histSheet=true; }   /* #220: Android's back closes this sheet first */
   if(kind==='deliver' && c) restoreDeliver(c);
@@ -3438,7 +3494,36 @@ function openSheet(kind,preset){
   if(kind==='pair') pairStart();
   if(kind==='dn' && c){ if(c.dn) layoutDn(); else initSig(); }
   if(kind==='paycf') layoutDn();
+  if(kind==='docreq' && c) drqInit(c);
 }
+/* ================= 📨 the customer asks for an invoice / a receipt (נדיר 10/12) =================
+   The driver records it; the Worker waits for Bashan to make the document and e-mails the customer a link to its copy
+   (docreq.js). The card's e-mail is never on this phone: the Worker says only that there is one, masked (a•••@gmail.com). */
+var drq={mode:'typed', cust:''};
+async function drqInit(c){ drq={mode:'typed', cust:String(c.cust)}; var box=document.getElementById('drqMail'), td=document.getElementById('drqToday'); if(!box) return;
+  var j=null; try{ var r=await botFetch('/api/docreq/hint?cust='+encodeURIComponent(c.cust)); if(r.ok) j=await r.json(); }catch(e){}
+  box=document.getElementById('drqMail'); if(!box || drq.cust!==String(c.cust)) return;
+  var typed='<label class="lbl" for="drqTo">המייל של הלקוח</label><input class="inp" id="drqTo" type="email" dir="ltr" inputmode="email" autocomplete="off" placeholder="name@example.com">';
+  if(j && j.mail){ drq.mode='card';
+    box.innerHTML='<span class="lbl">לאיזה מייל</span><div class="chips" role="group" aria-label="לאיזה מייל"><button type="button" class="chip" data-drqm="card" aria-pressed="true">📧 שבכרטיס: <span dir="ltr">'+esc(j.mail)+'</span></button><button type="button" class="chip" data-drqm="typed" aria-pressed="false">✏️ מייל אחר</button></div><div id="drqTyped" hidden>'+typed+'</div>';
+  } else box.innerHTML=typed+'<p class="hint" style="margin:4px 0 0">'+(j ? 'אין מייל בכרטיס בבש״ן — מקלידים את המייל שהלקוח נותן.' : 'בש״ן לא ענה — מקלידים את המייל שהלקוח נותן.')+'</p>';
+  var T=(j && j.today)||[]; if(td && T.length) td.innerHTML='<p class="hint">כבר ביקשו היום: '+T.map(function(x){ return esc(x.kinds.map(function(k){ return k==='inv'?'חשבונית':'קבלה'; }).join(' + '))+' — '+(x.state==='done'?'✓ נשלח':x.state==='ready'?'מוכן במשרד':'⏳ ממתין לבש״ן'); }).join(' · ')+'</p>'; }
+function drqErr(m){ var e=document.getElementById('drqErr'); if(e){ e.textContent=m; e.hidden=!m; } }
+async function drqSend(btn){ var c=byId(sheetPreset); if(!c) return;
+  var kinds=[].slice.call(document.querySelectorAll('[data-drqk][aria-pressed="true"]')).map(function(b){ return b.dataset.drqk; });
+  if(!kinds.length){ drqErr('בחר חשבונית, קבלה או שתיהן.'); return; }
+  var to=String((document.getElementById('drqTo')||{}).value||'').trim();
+  if(drq.mode!=='card' && !/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(to)){ drqErr('כתובת המייל לא תקינה.'); return; }
+  btn.disabled=true; btn.textContent='שולח…'; drqErr('');
+  try{ var r=await botFetch('/api/docreq',{method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({cust:c.cust, kinds:kinds, card:drq.mode==='card', to:drq.mode==='card'?'':to, ref:String(c.id)})}), j=await r.json().catch(function(){ return {}; });
+    if(!r.ok){ drqErr(j.error==='no_mail_on_card' ? 'אין מייל בכרטיס — בחר ״מייל אחר״.' : j.error==='to' ? 'כתובת המייל לא תקינה.' : j.error==='no_such_customer' ? 'הלקוח לא נמצא בבש״ן.' : 'בש״ן לא ענה — נסה שוב בעוד רגע.'); btn.disabled=false; btn.textContent='📨 שלח בקשה'; return; }
+    c.docreq={at:Date.now(), id:j.id, what:kinds.map(function(k){ return k==='inv'?'חשבונית':'קבלה'; }).join(' + '), sent:j.sentNow>0}; save();
+    closeSheet(); render(); toast(j.sentNow ? '📨 נשלח ללקוח עכשיו ('+j.to+')' : '📨 נשמר — יישלח ל־'+j.to+' כשהמסמך ייווצר בבש״ן');
+  }catch(e){ drqErr('אין קליטה — הבקשה לא נשלחה. נסה שוב כשיש קליטה.'); btn.disabled=false; btn.textContent='📨 שלח בקשה'; } }
+document.addEventListener('click', function(e){ var t=e.target.closest && e.target.closest('[data-drqk],[data-drqm],#drqSend'); if(!t || sheetKind!=='docreq') return;
+  if(t.id==='drqSend'){ drqSend(t); return; }
+  if(t.dataset.drqk){ t.setAttribute('aria-pressed', t.getAttribute('aria-pressed')==='true' ? 'false' : 'true'); return; }
+  if(t.dataset.drqm){ drq.mode=t.dataset.drqm; document.querySelectorAll('[data-drqm]').forEach(function(b){ b.setAttribute('aria-pressed', String(b===t)); }); var ty=document.getElementById('drqTyped'); if(ty){ ty.hidden=drq.mode!=='typed'; if(drq.mode==='typed'){ var i=document.getElementById('drqTo'); if(i) i.focus(); } } } });
 function closeSheet(){ var placed=draft && draft.geoSaved; sheetDirty=false; var dqo=document.getElementById('dqT'); if(dqo) dqo.remove();
   if(histSheet){ histSheet=false; histPend=true; setTimeout(function(){ if(!histPend) return; histPend=false; histSkip=true; try{ history.back(); }catch(e){ histSkip=false; } }, 0); }   /* the sheet's step goes with it — a moment later, so a sheet opened right after reuses it */   /* #118: a place marked in a sheet closed with "ביטול" — the card's Waze link is redrawn */
   sheetKind=''; sheetPreset=''; sheetStop=''; metricsCur=null; clearResume(); document.getElementById('sheetRoot').innerHTML=''; draft=null; officeIn=null; if(typeof bot!=='undefined') bot.ackId=null;
@@ -3450,7 +3535,7 @@ function showErr(id,msg){ var e=document.getElementById(id); e.hidden=false; e.t
    and amounts are today's), and only the driver's own input is laid back on top. Photos are not kept — taken again.
    A stop that was closed or changed meanwhile (the office cancelled, another phone, a re-order) is NOT restored, and the
    confirm functions check again before writing — so an interrupted sheet can never write onto a non-pending stop. */
-var APP_VER='3.40', RESUME_LS='gazgal-ui-resume', RESUME_KINDS=['deliver','fail','hot','task','mktask','count','facility','safety','split','fuel','fault','pastecounts','close','order'];
+var APP_VER='3.43', RESUME_LS='gazgal-ui-resume', RESUME_KINDS=['deliver','fail','hot','task','mktask','count','facility','safety','split','fuel','fault','pastecounts','close','order'];
 var STOP_KINDS=['deliver','fail','safety','split'];   /* these write to one stop — restored only while it is still pending */
 var sheetKind='', sheetPreset='', sheetStop='', resumeT=null, sheetDirty=false;
 /* #220 (problems 5, 6): a sheet with something typed in it asks before it is thrown — a tap outside or Android's back; "ביטול"
