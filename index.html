@@ -361,6 +361,8 @@ var POINT_BTN = {me:'משאית נדיר', eyal:'משאית אייל', yoram:'מ
 /* count points are the same on every phone (me = Nadir's truck, eyal = Eyal's) — "my truck" is the paired driver's own */
 var DRIVER_KEY_LS='gazgal-driver-key';
 function ME(){ return {eyal:'eyal', yoram:'yoram'}[lsGet(DRIVER_KEY_LS,'')] || 'me'; }
+/* another driver on this phone: the Bashan cards kept for the day (phones, debts) are the last driver's — gone (Jarvis #478) */
+function setDriverKey(d){ if(lsGet(DRIVER_KEY_LS,'')!==d){ try{ localStorage.removeItem('gazgal-bcard'); }catch(e){} } lsSet(DRIVER_KEY_LS, d); }
 function pointBtn(k){ return k===ME() ? 'המשאית שלי' : POINT_BTN[k]; }
 var MOMENTS = ['כניסה','יציאה','יציאה למתקן','ספירה ביניים','סוף יום'];   /* #125: "ספירה ביניים" — a count during the day; it never changes the day's opening */
 var CF = [ {k:'gm',l:'גמ',d:'גדול מלא'}, {k:'km',l:'קמ',d:'קטן מלא'}, {k:'gr',l:'גר',d:'גדול ריק'}, {k:'kr',l:'קר',d:'קטן ריק'} ];
@@ -1028,12 +1030,20 @@ function paidRefresh(src, fresh){
   if(src!=='bashan') return 0;
   var byId={}; (fresh||[]).forEach(function(x){ byId[String(x.id)]=x; }); var n=0;
   state.stops.forEach(function(x){ var b=byId[String(x.id)];
-    if(b && b.paidFlag && !x.paidFlag && x.status==='pending' && !x.hot && x.kind!=='task'){ x.paidFlag=true; x.receipt=b.receipt||x.receipt||0; n++;
-      splitKids(x).forEach(function(k){ k.paidFlag=true; k.receipt=x.receipt; }); } });   /* an order split in two points: both paid, or the driver collects twice (Jarvis, #476) */
+    if(!b || !b.paidFlag || x.hot || x.kind==='task') return;
+    if(!x.paidFlag && x.status==='pending'){ x.paidFlag=true; x.receipt=b.receipt||x.receipt||0; n++; }
+    /* an order split in points: the open ones are paid too, or the driver collects twice (Jarvis, #476) — every time Bashan says
+       paid, also when the first point is already delivered or was paid before this load (Jarvis, #486). Money already taken at
+       the first point: said on the open point, to check before collecting again */
+    var took=x.status!=='pending' && x.result && x.result.payment && ['cash','cheque','bank','office'].indexOf(x.result.payment.method)>=0;
+    splitKids(x).forEach(function(k){ if(k.paidFlag) return; k.paidFlag=true; k.receipt=b.receipt||x.receipt||0; if(took) k.paidCheck=true; n++; }); });
   return n;
 }
-/* the open points split off this order (splitOf = its id) — not a hot order, not a task */
-function splitKids(s){ return state.stops.filter(function(k){ return k!==s && k.splitOf===s.id && k.status==='pending' && !k.hot && k.kind!=='task'; }); }
+/* the open points split off this order — and off its split points, at any depth (Jarvis, #486) — not a hot order, not a task */
+function splitKids(s){ var out=[], seen={}, q=[s.id];
+  while(q.length){ var id=q.shift(); if(seen[id]) continue; seen[id]=1;
+    state.stops.forEach(function(k){ if(k!==s && k.splitOf===id){ q.push(k.id); if(k.status==='pending' && !k.hot && k.kind!=='task') out.push(k); } }); }
+  return out; }
 /* 🔄 checked again in Bashan (Jarvis, #453): open orders of this journal on the phone that Bashan no longer lists — cancelled
    or moved. Nothing is removed by itself; the driver is told and asks the office. Hot orders and tasks are his own. */
 function goneFromBashan(src, jno, fresh){
@@ -1047,10 +1057,10 @@ function goneFromBashan(src, jno, fresh){
    orders in the journal gets the second one (Jarvis, #454: a missing order is worse than a duplicate, so anything unsure
    is added). */
 function cutMatcher(src, jno, fresh, have){
-  var dup={};
+  var dup={};   /* a candidate is taken by one cut stop only — two cut stops of a customer never both point at it (Jarvis, #455) */
   if(src==='bashan') state.stops.forEach(function(x){ var id=String(x.id); if(/^\d+$/.test(id) || !x.cust || x.journal!==jno) return;
     var part=id.split('-')[0]; if(!/^\d+$/.test(part)) return;
-    var cand=(fresh||[]).filter(function(y){ var yid=String(y.id); return !(have||{})[yid] && y.cust===x.cust && (yid.indexOf(part)===0 || yid.slice(-part.length)===part); });
+    var cand=(fresh||[]).filter(function(y){ var yid=String(y.id); return !(have||{})[yid] && !dup[yid] && y.cust===x.cust && (yid.indexOf(part)===0 || yid.slice(-part.length)===part); });
     if(cand.length===1) dup[String(cand[0].id)]=1; });
   return function(x){ return !!dup[String(x.id)]; };
 }
@@ -1954,7 +1964,7 @@ async function pollInbox(quiet,force){
   try{
     var last=bot.inbox.reduce(function(t,m){ return Math.max(t,m.received||0); },0);
     var r=await botFetch('/api/inbox'+(last?'?since='+(last-1):''));
-    if(r.status===401||r.status===403){ setBotStatus('off'); render(); return; }
+    if(r.status===401||r.status===403){ setBotStatus('off'); try{ localStorage.removeItem(BC_LS); }catch(e){} render(); return; }   /* disconnected: no customer's card stays on the phone (Jarvis #478) */
     var j=await r.json(), before=newCount(), fresh=0;
     (j.messages||[]).forEach(function(m){ var i=bot.inbox.findIndex(function(x){ return x.id===m.id; });
       if(i<0){ bot.inbox.push(m); if(m.status==='new') fresh++; } else bot.inbox[i]=Object.assign(bot.inbox[i], {status:m.status, result:m.result}); });
@@ -2168,7 +2178,7 @@ async function pairAdmin(){
   var inp=document.getElementById('adminCode'), err=document.getElementById('pairErr'), code=inp?inp.value:''; if(!code) return;
   try{ var r=await botFetch('/api/pair/admin',{method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({code:code, driver:(document.getElementById('pairDriver')||{}).value||''})});
     if(inp) inp.value='';
-    if(r.ok){ var pj=await r.json().catch(function(){ return {}; }); if(pj.driver) lsSet(DRIVER_KEY_LS, pj.driver); bot.name=pj.name||bot.name||'';
+    if(r.ok){ var pj=await r.json().catch(function(){ return {}; }); if(pj.driver) setDriverKey(pj.driver); bot.name=pj.name||bot.name||'';
       setBotStatus('active'); closeSheet(); render(); toast('✓ מחובר — '+(pj.name||'לבוט המשרד')); startPolling(); return; }
     err.hidden=false; err.textContent = r.status===429 ? 'יותר מדי ניסיונות — נסה שוב בעוד שעה' : 'הקוד לא נכון';
   }catch(e){ err.hidden=false; err.textContent='אין חיבור לשרת'; }
@@ -2190,7 +2200,7 @@ async function pairStart(){
       '<p class="hint" id="pairWait">מחכה לחיבור…</p>';
     for(var i=0;i<200;i++){ await sleep(3000); if(!document.getElementById('pairBox')) return;
       var s=await (await botFetch('/api/pair')).json().catch(function(){ return {}; });
-      if(s.status==='active'){ if(s.driver) lsSet(DRIVER_KEY_LS, s.driver); setBotStatus('active'); bot.name=s.name||''; closeSheet(); render(); toast('✓ מחובר לבוט המשרד'); startPolling(); return; } }
+      if(s.status==='active'){ if(s.driver) setDriverKey(s.driver); setBotStatus('active'); bot.name=s.name||''; closeSheet(); render(); toast('✓ מחובר לבוט המשרד'); startPolling(); return; } }
   }catch(e){ toast('אין חיבור לשרת הבוט. בדוק קליטה ונסה שוב.'); }
 }
 function botCard(){
@@ -2302,7 +2312,7 @@ function badgePay(s){
   if(noCharge(s)) return '<div class="collect c-credit"><span>📋 בלי מחיר מבש״ן<small>המשרד מחייב</small></span><span>ללא חיוב</span></div>';
   if(md==='collect') return '<div class="collect c-collect"><span>לגבות</span><span class="big num">'+amt+'</span></div>';
   if(md==='verify') return '<div class="collect c-verify"><span>לגבות?<small>'+(s.paidFlag?'':/שולם/.test(s.note||'')?'בהערה כתוב ״שולם״ — לוודא עם הלקוח':'לא מסומן כשולם — לוודא')+'</small></span><span class="big num">'+amt+'</span></div>';
-  if(md==='paid') return '<div class="collect c-paid"><span>'+(s.officePaid?'💳 שולם במשרד'+(s.officePaid.a?' '+money(s.officePaid.a):'')+'<small>'+esc([s.officePaid.how,s.officePaid.by].filter(Boolean).join(' · '))+'</small>':'שולם מראש')+'</span><span>לא גובים</span></div>';
+  if(md==='paid') return (s.paidCheck?'<p class="hint" style="color:var(--bad);font-weight:700;margin:0 0 4px">⚠ בנקודה הראשונה של ההזמנה כבר נגבה כסף — לבדוק שלא גובים פעמיים</p>':'')+'<div class="collect c-paid"><span>'+(s.officePaid?'💳 שולם במשרד'+(s.officePaid.a?' '+money(s.officePaid.a):'')+'<small>'+esc([s.officePaid.how,s.officePaid.by].filter(Boolean).join(' · '))+'</small>':'שולם מראש')+'</span><span>לא גובים</span></div>';
   if(md==='standing') return '<div class="collect c-credit"><span>הוראת קבע</span><span>לא גובים</span></div>';
   return '<div class="collect c-credit"><span>לקוח אשראי</span><span>לא גובים</span></div>';
 }
@@ -3535,7 +3545,7 @@ function showErr(id,msg){ var e=document.getElementById(id); e.hidden=false; e.t
    and amounts are today's), and only the driver's own input is laid back on top. Photos are not kept — taken again.
    A stop that was closed or changed meanwhile (the office cancelled, another phone, a re-order) is NOT restored, and the
    confirm functions check again before writing — so an interrupted sheet can never write onto a non-pending stop. */
-var APP_VER='3.44', RESUME_LS='gazgal-ui-resume', RESUME_KINDS=['deliver','fail','hot','task','mktask','count','facility','safety','split','fuel','fault','pastecounts','close','order'];
+var APP_VER='3.45', RESUME_LS='gazgal-ui-resume', RESUME_KINDS=['deliver','fail','hot','task','mktask','count','facility','safety','split','fuel','fault','pastecounts','close','order'];
 var STOP_KINDS=['deliver','fail','safety','split'];   /* these write to one stop — restored only while it is still pending */
 var sheetKind='', sheetPreset='', sheetStop='', resumeT=null, sheetDirty=false;
 /* #220 (problems 5, 6): a sheet with something typed in it asks before it is thrown — a tap outside or Android's back; "ביטול"
