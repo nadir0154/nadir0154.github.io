@@ -1134,8 +1134,9 @@ async function loadBashan(append){
   try{
     var r=await botFetch('/api/bashan/journals');
     if(!r.ok){ toast('אין כרגע חיבור לבש״ן. נסה שוב בעוד רגע, או ייבא את ה־PDF.'); return; }
-    var list=((await r.json()).journals)||[];
-    if(!list.length){ toast('אין לך היום יומן בבש״ן. אם המשרד עוד לא פתח — נסה שוב אחר כך.'); return; }
+    var bj=await r.json(), list=bj.journals||[];
+    if(bj.partial) setTimeout(function(){ toast('⚠ לא הצלחתי לבדוק את כל היומנים בבש״ן. אולי יש עוד יומן — בדוק שוב עוד מעט.'); }, 2500);   /* #554 */
+    if(!list.length){ toast('אין לך יומן פתוח בבש״ן. אם המשרד עוד לא פתח — נסה שוב אחר כך.'); return; }
     if(list.length>1){ bot.bshList=list; bot.bshAppend=!!append; openSheet('bashanpick'); return; }
     await loadBashanJournal(list[0].no, append);
   }catch(e){ toast('אין כרגע חיבור לבש״ן. נסה שוב בעוד רגע, או ייבא את ה־PDF.'); }
@@ -1622,149 +1623,33 @@ function putAt(s,sp){
 }
 async function placeHot(s){ return putAt(s, await spotFor(s)); }
 
-/* ================= office messages from WhatsApp: a Bashan screenshot + the text under it =================
-   The office approves every extra order and sends the customer card (BB-325) as a screenshot, with a line like
-   "אספקה מילוי 2*12 שולם באשראי 050…". The image is read here on the phone (tesseract, vendored) — nothing is
-   sent anywhere — and the driver always confirms before anything changes. The customer-card number is the key:
-   if the customer is already in today's journal, the message is about that stop (postponed, info, urgent). */
-var tessP=null;
-function tess(){
-  if(!tessP) tessP=(async function(){
-    await loadScript('vendor/tess/tesseract.min.js');
-    var base=new URL('vendor/tess/', location.href).href;
-    var opt={workerPath:base+'worker.min.js', corePath:base, langPath:base, gzip:true, workerBlobURL:false};
-    var heb=await Tesseract.createWorker('heb',1,opt), num=await Tesseract.createWorker('eng',1,opt);
-    return {heb:heb, num:num};
-  })().catch(function(e){ tessP=null; throw e; });
-  return tessP;
-}
-function imgFromBlob(blob){ return new Promise(function(res,rej){ var i=new Image(); i.onload=function(){ res(i); }; i.onerror=rej; i.src=URL.createObjectURL(blob); }); }
-function toCanvas(img,S){ var c=document.createElement('canvas'); c.width=Math.round(img.naturalWidth*S); c.height=Math.round(img.naturalHeight*S);
-  var g=c.getContext('2d'); g.imageSmoothingQuality='high'; g.drawImage(img,0,0,c.width,c.height); return c; }
-/* crop, enlarge, Otsu threshold, and flip so the background is white — white-on-blue (the card number) reads too */
-function cropBin(src,x0,y0,x1,y1,S){
-  x0=Math.max(0,x0); y0=Math.max(0,y0); x1=Math.min(src.width,x1); y1=Math.min(src.height,y1);
-  if(x1-x0<4 || y1-y0<4) return null;
-  var c=document.createElement('canvas'); c.width=Math.round((x1-x0)*S); c.height=Math.round((y1-y0)*S);
-  var g=c.getContext('2d'); g.imageSmoothingQuality='high'; g.drawImage(src,x0,y0,x1-x0,y1-y0,0,0,c.width,c.height);
-  var d=g.getImageData(0,0,c.width,c.height), p=d.data, n=p.length/4, gray=new Float32Array(n), hist=new Array(256).fill(0), i;
-  for(i=0;i<n;i++){ gray[i]=0.3*p[i*4]+0.59*p[i*4+1]+0.11*p[i*4+2]; hist[Math.round(gray[i])]++; }
-  var sT=0; for(i=0;i<256;i++) sT+=i*hist[i];
-  var best=0, th=128, wB=0, sB=0;
-  for(var t=0;t<256;t++){ wB+=hist[t]; if(!wB) continue; var wF=n-wB; if(!wF) break; sB+=t*hist[t]; var mB=sB/wB, mF=(sT-sB)/wF, v=wB*wF*(mB-mF)*(mB-mF); if(v>best){ best=v; th=t; } }
-  var dark=0; for(i=0;i<n;i++) if(gray[i]<th) dark++;
-  var inv=dark>n/2;
-  for(i=0;i<n;i++){ var q=gray[i]<th?0:255; if(inv) q=255-q; p[i*4]=p[i*4+1]=p[i*4+2]=q; p[i*4+3]=255; }
-  g.putImageData(d,0,0);
-  var m=document.createElement('canvas'); m.width=c.width+40; m.height=c.height+40; var mg=m.getContext('2d'); mg.fillStyle='#fff'; mg.fillRect(0,0,m.width,m.height); mg.drawImage(c,20,20);
-  return m;
-}
-/* the card number sits on Windows' blue selection: narrow the box to the blue pixels, so the white around it doesn't flip the threshold */
-function tightBlue(src,b){
-  var x0=Math.max(0,Math.floor(b[0])), y0=Math.max(0,Math.floor(b[1])), w=Math.min(src.width,Math.ceil(b[2]))-x0, h=Math.min(src.height,Math.ceil(b[3]))-y0;
-  if(w<4||h<4) return b;
-  var p=src.getContext('2d').getImageData(x0,y0,w,h).data, minX=w, maxX=-1, minY=h, maxY=-1;
-  for(var y=0;y<h;y++) for(var x=0;x<w;x++){ var i=(y*w+x)*4, r=p[i], bl=p[i+2];
-    if(bl>150 && r<90 && bl-r>90){ if(x<minX) minX=x; if(x>maxX) maxX=x; if(y<minY) minY=y; if(y>maxY) maxY=y; } }
-  if(maxX-minX<6 || maxY-minY<4) return b;
-  return [x0+minX-1, y0+minY-1, x0+maxX+2, y0+maxY+2];
-}
-async function ocrWords(W,canvas,S){
-  await W.heb.setParameters({tessedit_pageseg_mode:'6', tessedit_char_whitelist:''});   /* one block: 'auto' skips the middle of the card */
-  var r=await W.heb.recognize(canvas,{},{blocks:true, text:true}), out=[];
-  (r.data.blocks||[]).forEach(function(b){ b.paragraphs.forEach(function(p){ p.lines.forEach(function(l){ l.words.forEach(function(w){
-    out.push({t:w.text, c:w.confidence, x0:w.bbox.x0/S, x1:w.bbox.x1/S, y0:w.bbox.y0/S, y1:w.bbox.y1/S}); }); }); }); });
-  return {words:out, text:r.data.text||''};
-}
-async function ocrBox(W,src,box,kind,S){
-  var c=cropBin(src,box[0],box[1],box[2],box[3],S); if(!c) return '';
-  var w = kind==='heb' ? W.heb : W.num;
-  await w.setParameters(kind==='num' ? {tessedit_char_whitelist:'0123456789', tessedit_pageseg_mode:'7'}
-    : kind==='phone' ? {tessedit_char_whitelist:'0123456789 ', tessedit_pageseg_mode:'6'} : {tessedit_char_whitelist:'', tessedit_pageseg_mode:'7'});
-  return ((await w.recognize(c)).data.text||'').trim();
-}
-/* BB-325 field boxes, measured on a 789 px wide window; anchors = right edges of the "כתובת:" and "בית:" labels */
-var CARD_REF={kx:731, ky:108, bx:540, yy:132};   /* yy: the 'ישוב:' label, used when the card has no 'בית:' (a moshav with no street) */
-var CARD_BOX={card:[640,28,727,57], card2:[654,28,731,57], name:[430,64,736,93], street:[544,95,700,120], house:[485,95,518,120], more:[250,95,482,120], city:[544,120,700,144], area:[544,144,640,168], phones:[10,292,200,420]};
-/* BB-6632 (order intake), measured on one real screenshot (1080 px); anchors = right edges of the "רחוב" and "בית" column headers */
-var ORD_REF={rx:894, ry:1021, bx:781};
-var ORD_BOX={card:[862,926,925,956], name:[536,926,778,958], phones:[492,1050,602,1118]};
-var CITIES=['אופקים','באר שבע','נתיבות','תלמי ביל"ו','מבועים','שדרות','רהט','עומר','להבים','מיתר','כסיפה','תל שבע','לקיה','חורה','ערד','דימונה','ירוחם','קריית גת','גילת','פטיש','מסלול','בית הגדי','נחל עשן'];
-function clean(s){ return String(s||'').replace(/[|\[\]{}_=~“”"‘’`]+/g,' ').replace(/(^|\s)[^֐-׿\d\s](?=\s|$)/g,' ').replace(/\s+/g,' ').trim(); }
-function cleanHeb(s){ return clean(s).split(' ').filter(function(w){ return /[֐-׿]/.test(w) || /^\d{1,4}$/.test(w)===false && w.length>2; }).join(' ').replace(/^\d+\s+|\s+\d+$/g,'').trim(); }
 function lev(a,b){ var m=a.length, n=b.length, d=[], i, j; for(i=0;i<=m;i++){ d[i]=[i]; } for(j=0;j<=n;j++) d[0][j]=j;
   for(i=1;i<=m;i++) for(j=1;j<=n;j++) d[i][j]=Math.min(d[i-1][j]+1, d[i][j-1]+1, d[i-1][j-1]+(a[i-1]===b[j-1]?0:1)); return d[m][n]; }
-function nearCity(cands){
-  var known=CITIES.concat(state.stops.map(function(s){ return s.city; })).filter(Boolean), best=null, bd=9;
-  cands.map(cleanHeb).filter(Boolean).forEach(function(c){ known.forEach(function(k){ var d=lev(c.replace(/["״]/g,''),k.replace(/["״]/g,'')); if(d<bd){ bd=d; best=k; } }); });
-  if(best && bd<=Math.max(2, Math.round(best.length*0.4))) return best;
-  /* a known city that contains the word that was read also counts ("שבע" → "באר שבע") */
-  var part=null; cands.map(cleanHeb).filter(function(c){ return c.length>=3; }).forEach(function(c){ known.forEach(function(k){ if(!part && k.split(' ').indexOf(c)>=0) part=k; }); });
-  return part || (cleanHeb(cands.filter(Boolean)[0]||'')||'');
-}
 function phonesIn(t){ var out=[], m, add=function(p){ if(out.indexOf(p)<0) out.push(p); }; t=String(t||'');
   var re=/(0\d{1,2})[\s-]*(\d{7})(?!\d)/g; while((m=re.exec(t))) add(m[1]+'-'+m[2]);
   var rv=/(?:^|\D)(\d{7})\s+(0\d{1,2})(?!\d)/g; while((m=rv.exec(t))) add(m[2]+'-'+m[1]);
   return out; }
-async function readCard(blob, progress){
-  var W=await tess(); progress('קורא את הצילום…');
-  var img=await imgFromBlob(blob), S=img.naturalWidth<1300 ? 2 : 1, big=toCanvas(img,S);
-  /* grayscale for the first, full pass */
-  var g=big.getContext('2d'), d=g.getImageData(0,0,big.width,big.height), p=d.data;
-  for(var i=0;i<p.length;i+=4){ var v=0.3*p[i]+0.59*p[i+1]+0.11*p[i+2]; p[i]=p[i+1]=p[i+2]=v; } g.putImageData(d,0,0);
-  var P=await ocrWords(W,big,S), words=P.words, f={screen:'', card:'', name:'', street:'', house:'', ent:'', apt:'', city:'', phones:[], orderNo:'', raw:P.text};
-  var kt=words.filter(function(w){ return /^כתובת/.test(w.t); })[0];
-  var bt=kt && words.filter(function(w){ return /^בית/.test(w.t) && Math.abs(w.y0-kt.y0)<(kt.y1-kt.y0)*2 && w.x1<kt.x0; })[0];
-  var ys=kt && !bt && words.filter(function(w){ var h=kt.y1-kt.y0; return /^ישוב/.test(w.t) && w.y0>kt.y1 && w.y0<kt.y1+h*6 && Math.abs(w.x1-kt.x1)<h*5; })[0];
-  if(kt && (bt || ys)){
-    f.screen='BB-325'; progress('מזהה את השדות בכרטיס…');
-    var s=bt ? (kt.x1-bt.x1)/(CARD_REF.kx-CARD_REF.bx) : (ys.y0-kt.y0)/(CARD_REF.yy-CARD_REF.ky), X=function(x){ return kt.x1+(x-CARD_REF.kx)*s; }, Y=function(y){ return kt.y0+(y-CARD_REF.ky)*s; };
-    var src=toCanvas(img,1), Sc=Math.max(2,4/s), box=function(k){ var b=CARD_BOX[k]; return [X(b[0]),Y(b[1]),X(b[2]),Y(b[3])]; };
-    var inBox=function(k){ var b=box(k); return words.filter(function(w){ var cx=(w.x0+w.x1)/2, cy=(w.y0+w.y1)/2; return cx>b[0]&&cx<b[2]&&cy>b[1]&&cy<b[3] && w.c>=40; })
-      .sort(function(a,b2){ return b2.x1-a.x1; }).map(function(w){ return w.t; }).join(' '); };
-    var wide=box('card'); wide[0]=X(600);
-    var card=(await ocrBox(W,src,tightBlue(src,wide),'num',Sc)).match(/\d{3,6}/)
-      || (await ocrBox(W,src,box('card'),'num',Sc)).match(/\d{4,6}/) || (await ocrBox(W,src,box('card2'),'num',Sc)).match(/\d{4,6}/); f.card=card?card[0]:'';
-    f.name=cleanHeb(await ocrBox(W,src,box('name'),'heb',Sc));
-    f.house=((await ocrBox(W,src,box('house'),'num',Sc)).match(/\d{1,4}/)||[''])[0];
-    var st1=cleanHeb(inBox('street')), st2=st1 ? '' : cleanHeb(await ocrBox(W,src,box('street'),'heb',Sc)); f.street=st1||st2;
-    var cy1=inBox('city'), cy3=inBox('area').replace(/\d+/g,' ');
-    f.city=nearCity([cy1, cy3, await ocrBox(W,src,box('city'),'heb',Sc)]);
-    var more=inBox('more'); f.ent=(more.match(/כניסה:?\s*(\S+)/)||['',''])[1]; f.apt=(more.match(/דירה:?\s*(\S+)/)||['',''])[1];
-    f.phones=phonesIn(await ocrBox(W,src,box('phones'),'phone',Sc));
-  } else {
-    /* the order-intake screen (BB-6632) or something else: take what the text gives */
-    var rh=words.filter(function(w){ return /^רחוב/.test(w.t); })[0];
-    var bh=rh && words.filter(function(w){ return /^בית/.test(w.t) && Math.abs(w.y0-rh.y0)<(rh.y1-rh.y0)*2 && w.x1<rh.x0; })[0];
-    if(rh && bh){
-      f.screen='BB-6632'; progress('מזהה את השדות במסך ההזמנה…');
-      var s2=(rh.x1-bh.x1)/(ORD_REF.rx-ORD_REF.bx), X2=function(x){ return rh.x1+(x-ORD_REF.rx)*s2; }, Y2=function(y){ return rh.y0+(y-ORD_REF.ry)*s2; };
-      var src2=toCanvas(img,1), Sc2=Math.max(2,4/s2), ob=function(k){ var b=ORD_BOX[k]; return [X2(b[0]),Y2(b[1]),X2(b[2]),Y2(b[3])]; };
-      var lh=rh.y1-rh.y0, below=words.filter(function(w){ return w.y0>rh.y1 && w.y0<rh.y1+lh*3.5 && w.c>=40; });
-      f.street=cleanHeb(below.filter(function(w){ return w.x0>bh.x1; }).sort(function(a,b2){ return b2.x1-a.x1; }).map(function(w){ return w.t; }).join(' '));
-      f.house=((below.filter(function(w){ return w.x1>bh.x0-lh && w.x0<bh.x1+lh && /^\d+$/.test(w.t); })[0]||{}).t)||'';
-      var ys=words.filter(function(w){ return /^ישוב/.test(w.t); })[0];
-      if(ys) f.city=nearCity([words.filter(function(w){ return Math.abs(w.y0-ys.y0)<lh && w.x1<ys.x0 && w.x0>ys.x0-lh*12; }).sort(function(a,b2){ return b2.x1-a.x1; }).slice(0,2).map(function(w){ return w.t; }).join(' ')]);
-      var c2=(await ocrBox(W,src2,ob('card'),'num',Sc2)).match(/\d{4,6}/) || (await ocrBox(W,src2,tightBlue(src2,ob('card')),'num',Sc2)).match(/\d{4,6}/); f.card=c2?c2[0]:'';
-      f.name=cleanHeb(await ocrBox(W,src2,ob('name'),'heb',Sc2)).replace(/[()]/g,function(ch){ return ch; });
-      f.phones=phonesIn(await ocrBox(W,src2,ob('phones'),'phone',Sc2));
-    } else f.phones=phonesIn(P.text);
-    f.orderNo=(P.text.match(/\b1[5-9]\d{4}\b/)||[''])[0];
-  }
-  return f;
-}
-/* the office's line under the image: "אספקה מילוי 2*12 - שולם באשראי 0500000000", "הלקוח דחה את ההזמנה ליום ראשון" … */
+/* ================= office messages: "כרטיס 18677" and what to do =================
+   נדיר 11/12: the office sends the order by the customer number alone; the name, address and phones come from Bashan, here on
+   the phone. The screenshots of Bashan are not read any more (the reading lost digits of the number). The message (office.html, soText):
+     כרטיס 99019 · <name> · הזמנה 171999      ← the first line: who
+     אספקה מילוי 5*12 + 2*48 · שולם          ← what, as always written
+     <a note>                                                                                               */
+function offHead(t){ var m=/^\s*כרטיס (\d{1,6})(?!\d)([^\n]*)\n([\s\S]*)$/.exec(String(t||'').replace(/\r/g,'')); if(!m) return null;
+  var p=m[2].split(' · ').map(function(x){ return x.trim(); }).filter(Boolean), o=p.map(function(x){ return (/^הזמנה (\d{4,7})$/.exec(x)||[])[1]; }).filter(Boolean)[0]||'';
+  return {card:String(+m[1]), name:p.filter(function(x){ return !/^הזמנה \d/.test(x); })[0]||'', orderNo:o, body:m[3].trim()}; }
+/* the office's line: "אספקה מילוי 2*12 - שולם באשראי 0500000000", "הלקוח דחה את ההזמנה ליום ראשון" … */
 function parseMsg(t){
   t=String(t||'').replace(/@\S+(\s+\S+)?/,' ').replace(/\s+/g,' ').trim();   /* drop the "@Nadir Vaanunu" mention */
-  var r={text:t, intent:'add', q:{'1':0,'2':0}, kit:false, pay:'', phones:phonesIn(t), urgent:/דחוף/.test(t), amg:''};
+  var r={text:t, intent:'add', q:{'1':0,'2':0}, kit:false, pay:'', phones:phonesIn(t), urgent:/דחוף|🚨/.test(t), amg:''};
   var re=/(\d+(?:\.\d)?)\s*[*xX×]\s*(\d+(?:\.\d)?)/g, m;
   while((m=re.exec(t))){ var a=m[1], b=m[2], kg = (b==='12'||b==='48') && !(a==='12'||a==='48') ? b : (a==='12'||a==='48') && !(b==='12'||b==='48') ? a : b, n=kg===b?a:b;
     if(kg==='12') r.q['1']+=+n; else if(kg==='48') r.q['2']+=+n; }
   if(!r.q['1'] && !r.q['2']){ var one=t.match(/(\d)\s*(קטנ|גדול)/); if(one) r.q[one[2]==='קטנ'?'1':'2']=+one[1]; }
   if(/אמגז/.test(t)) r.amg=/2\.5/.test(t)?'2.5':'5';
   r.kit=/קומפלט/.test(t);
-  if(/שולם|שילם|שילמה/.test(t)) r.pay='paid'; else if(/משלמ|לגבות|מזומן|צ['׳]ק|צ'ק/.test(t)) r.pay='collect'; else if(/אשראי/.test(t)) r.pay='paid';
-  if(/דח[התו]|נדח|בוטל|ביטול|לבטל|לא צריך|לא רוצה/.test(t)) r.intent='cancel';
+  if(/לקוח אשראי/.test(t)) r.pay='credit'; else if(/שולם|שילם|שילמה/.test(t)) r.pay='paid'; else if(/משלמ|לגבות|מזומן|צ['׳]ק|צ'ק/.test(t)) r.pay='collect'; else if(/אשראי/.test(t)) r.pay='paid';
+  if(/דח(?:[הת]|ו(?!ף))|נדח|בוטל|ביטול|לבטל|לא צריך|לא רוצה/.test(t)) r.intent='cancel';
   else if(!r.q['1'] && !r.q['2'] && !r.amg) r.intent='info';
   return r;
 }
@@ -1773,7 +1658,7 @@ function matchStop(f){
   if(f.card){ var byCard=state.stops.filter(function(s){ return s.cust===f.card; })[0]; if(byCard) return {s:byCard, how:'מספר כרטיס'}; }
   /* a card number cut short in the screenshot: same beginning, and the name agrees */
   var fn0=normName(f.name);
-  if(f.card && f.card.length>=3){
+  if(f.card && f.card.length>=3 && !f.k){
     var pre=state.stops.filter(function(s){ return s.cust && s.cust.indexOf(f.card)===0 && s.cust!==f.card; });
     var ok=pre.filter(function(s){ var sn=normName(s.name); return fn0.some(function(w){ return sn.some(function(x){ return lev(w,x)<=1; }); }); });
     if(ok.length===1) return {s:ok[0], how:'מספר כרטיס (חלקי) ושם'};
@@ -1786,36 +1671,35 @@ function matchStop(f){
     if(sc>bs){ bs=sc; best=s; } });
   if(bs<0.6) return null;
   /* the same name, another full card number — likely another card of the same business (a branch, another address) */
-  if(f.card && f.card.length>=4 && best.cust && /^\d+$/.test(best.cust) && best.cust!==f.card && best.cust.indexOf(f.card)!==0) return {s:best, how:'שם', other:true};
+  if(f.card && (f.k || f.card.length>=4) && best.cust && /^\d+$/.test(best.cust) && best.cust!==f.card && (f.k || best.cust.indexOf(f.card)!==0)) return {s:best, how:'שם', other:true};
   return {s:best, how:'שם'};
 }
-var officeIn=null;   /* {blob, text} waiting to be read */
+var officeIn=null;   /* {blob, text} of the message on the screen. A picture is only shown — nothing is read from it */
 async function runOffice(){
-  var box=document.getElementById('offBox'); if(!box || !officeIn) return;
-  var say=function(m){ box.innerHTML='<div class="loading" style="padding:20px 0"><div class="spin"></div>'+esc(m)+'<span class="hint center">בפעם הראשונה זה לוקח יותר — הרכיב נטען ונשמר בטלפון.</span></div>'; };
-  say('מכין את הקריאה…');
-  var msg=parseMsg(officeIn.text), f={phones:[]};
-  try{ if(officeIn.blob) f=await readCard(officeIn.blob, say); }
-  catch(e){ try{ console.error(e); }catch(_){} f={phones:[], err:true}; }
-  f.phones=(f.phones||[]).concat(msg.phones.filter(function(p){ return (f.phones||[]).indexOf(p)<0; }));
-  /* FEEDBACK #34: in a moshav the "street" is the moshav itself, and OCR often gets only its last word ("מילכה" of "באר מילכה") */
-  if(f.street && f.city && f.street!==f.city && f.city.indexOf(f.street)>=0) f.street=f.city;
-  /* a card number written in the text ("כרטיס 18677") counts too */
-  var tcard=(String(officeIn.text||'').match(/(?:כרטיס|לקוח|צרכן)\D{0,3}(\d{3,6})/)||['',''])[1];
-  if(tcard && (!f.card || !state.stops.some(function(s){ return s.cust===f.card; }))) f.card=tcard;
+  var box=document.getElementById('offBox'), me=officeIn; if(!box || !me) return;
+  var H=offHead(me.text), msg=parseMsg(H?H.body:me.text), f={phones:msg.phones.slice(), card:H?H.card:((String(me.text||'').match(/(?:כרטיס|לקוח|צרכן)\D{0,3}(\d{3,6})/)||['',''])[1]), name:H?H.name:'', orderNo:H?H.orderNo:''};
+  if(f.card && bashanOn()){
+    box.innerHTML='<div class="loading" style="padding:20px 0"><div class="spin"></div>מביא את פרטי הלקוח מבש״ן…</div>';
+    var r=/^\d{1,5}$/.test(f.card) ? await bshGet('customer/'+(+f.card)) : {gone:true};
+    box=document.getElementById('offBox'); if(!box || officeIn!==me) return;   /* closed, or another message, meanwhile */
+    if(r.k){ f.k=r.k; f.card=String(r.k.cust); ['name','street','house','ent','apt','city'].forEach(function(a){ f[a]=r.k[a]||f[a]||''; });
+      (r.k.phones||[]).forEach(function(p){ if(p.num && !f.phones.some(function(q){ return phTail(q)===phTail(p.num); })) f.phones.push(p.num); }); }
+    else f.v=r.gone ? 'gone' : 'off';
+  }
   draft={office:true, f:f, msg:msg, match:matchStop(f)};
   box.innerHTML=officeResultHtml();
 }
 function officeResultHtml(){
   var f=draft.f, msg=draft.msg, mt=draft.match, s=mt&&mt.s;
-  var what = msg.intent==='cancel' ? 'ביטול / דחייה' : msg.intent==='info' ? 'מידע על לקוח' : 'הזמנה'+(msg.q['1']?' · '+msg.q['1']+'×12':'')+(msg.q['2']?' · '+msg.q['2']+'×48':'')+(msg.amg?' · אמגזית '+msg.amg:'')+(msg.kit?' · קומפלט':'')+(msg.pay==='paid'?' · שולם':msg.pay==='collect'?' · לגבות':'')+(msg.urgent?' · דחוף':'');
+  var what = msg.intent==='cancel' ? 'ביטול / דחייה' : msg.intent==='info' ? 'מידע על לקוח' : 'הזמנה'+(msg.q['1']?' · '+msg.q['1']+'×12':'')+(msg.q['2']?' · '+msg.q['2']+'×48':'')+(msg.amg?' · אמגזית '+msg.amg:'')+(msg.kit?' · קומפלט':'')+(msg.pay==='credit'?' · לקוח אשראי':msg.pay==='paid'?' · שולם':msg.pay==='collect'?' · לגבות':'')+(msg.urgent?' · דחוף':'');
   var out='<div class="mem"><b>המשרד כתב:</b><span>'+esc(msg.text||'—')+'</span><span class="tag t-info" style="justify-self:start">'+esc(what)+'</span></div>'+
-    (f.err?'<div class="note">לא הצלחתי לקרוא את הצילום. אפשר להשלים ידנית.</div>':'')+
-    (f.screen==='BB-6632'?'<div class="hint">זוהה מסך "קליטת הזמנה" (BB-6632).</div>':'')+
-    (f.card||f.name ? '<div class="mem"><b>מהצילום</b><span>'+esc([f.card?'כרטיס '+f.card:'', f.name, [f.street,f.house].filter(Boolean).join(' '), f.city].filter(Boolean).join(' · '))+'</span>'+(f.phones.length?'<span class="num">'+esc(f.phones.join(' · '))+'</span>':'')+'</div>' : '');
+    
+    (f.v==='gone'?'<div class="note">⚠️ מספר לקוח '+esc(f.card)+' לא קיים בבש״ן — לברר עם המשרד.</div>':f.v==='off'?'<div class="note">📵 אין כרגע חיבור לבש״ן. אפשר לנסות שוב כשיש קליטה, או להשלים ידנית. <button class="linkish" type="button" id="offAgain">↻ נסה שוב</button></div>':'')+
+    (f.card||f.name ? '<div class="mem"><b>'+(f.k?'✓ הלקוח, מבש״ן':'הלקוח')+'</b><span>'+esc([f.card?'כרטיס '+f.card:'', f.name, [f.street,f.house].filter(Boolean).join(' '), f.city].filter(Boolean).join(' · '))+'</span>'+(f.phones.length?'<span class="num">'+esc(f.phones.join(' · '))+'</span>':'')+'</div>' : '');
+  if(f.k) out+=bshLines(f.k);
   if(s && mt.other){
     out+='<section class="card" style="gap:8px"><span class="eyebrow">בסבב יש לקוח בשם דומה — אבל בכרטיס אחר</span><div class="t" style="font-weight:800;font-size:18px">'+esc(s.name)+'</div>'+
-      '<div class="muted">'+esc(addr(s))+', '+esc(s.city)+' · צרכן '+esc(s.cust)+' — בצילום: כרטיס <b>'+esc(f.card)+'</b></div></section>'+
+      '<div class="muted">'+esc(addr(s))+', '+esc(s.city)+' · צרכן '+esc(s.cust)+' — בהודעה: כרטיס <b>'+esc(f.card)+'</b></div></section>'+
       '<button class="btn btn-accent" type="button" data-offnew="1">➕ לקוח אחר (כרטיס '+esc(f.card)+') — הוסף לסבב</button>'+
       '<button class="btn btn-ghost btn-sm" type="button" data-offsame="1">זה אותו לקוח ('+esc(s.cust)+')</button>';
   } else if(s){
@@ -1829,7 +1713,10 @@ function officeResultHtml(){
   } else if(msg.intent==='cancel'){
     out+='<div class="note">ההודעה היא ביטול, אבל לא מצאתי את הלקוח בסבב של היום.</div>';
   } else {
-    out+='<button class="btn btn-accent" type="button" data-offnew="1">המשך — לקוח חדש לסבב</button><p class="hint">בשלב הבא כל הפרטים ממולאים, ובודקים אותם לפני ההוספה.</p>';
+    /* everything is known (the customer from Bashan, how many, how it is paid): one tap (נדיר 11/12) */
+    var whole=f.k && msg.intent==='add' && (msg.q['1']||msg.q['2']) && msg.pay && !msg.amg;
+    if(whole) out+='<button class="btn btn-accent" type="button" data-offadd="1">➕ הוסף לסבב</button>';
+    out+='<button class="btn '+(whole?'btn-ghost btn-sm':'btn-accent')+'" type="button" data-offnew="1">'+(whole?'✏️ לפתוח ולשנות לפני ההוספה':'המשך — לקוח חדש לסבב')+'</button>';
   }
   return out+(bot.ackId ? '<div class="grid2"><button class="btn btn-ghost btn-sm" type="button" id="offDone">✓ טופל — סגור</button><button class="btn btn-ghost btn-sm" type="button" data-close>אחר כך</button></div>'+
       '<p class="hint">״אחר כך״ — ההודעה נשארת ״ממתינה לטיפול״ ב־📥.</p>' : '<button class="btn btn-ghost btn-sm" type="button" data-close>סגור</button>');
@@ -1846,10 +1733,12 @@ function fillHot(f,msg){
   /* FEEDBACK #34: the city field starts as the current stop's city — wrong for an office order that was not read */
   if(!f.city){ var hc=document.getElementById('hCity'); if(hc) hc.value=''; }
   var miss=[!f.name?'שם':'', !f.city?'יישוב':'', !f.street?'רחוב (במושב אפשר בלי)':''].filter(Boolean);
-  ['hName','hCity'].forEach(function(id){ var e=document.getElementById(id); if(e && !e.value){ e.style.borderColor='var(--bad)'; e.placeholder='השלם — לא נקרא מהצילום'; } });
+  ['hName','hCity'].forEach(function(id){ var e=document.getElementById(id); if(e && !e.value){ e.style.borderColor='var(--bad)'; e.placeholder='להשלים'; } });
   var h2=document.querySelector('.sheet h2');
-  if(h2) h2.insertAdjacentHTML('afterend', (f.err||!(f.card||f.name) ? '<div class="note" style="font-weight:800">לא הצלחתי לקרוא את הצילום — השלם את הפרטים מהצילום או מהמשרד.</div>' :
-    '<div class="note">הפרטים נקראו מהצילום של המשרד — עבור עליהם, במיוחד מספר הכרטיס (בש״ן לפעמים מסתיר את הספרה האחרונה).'+(miss.length?' <b>חסר: '+miss.join(', ')+'.</b>':'')+'</div>'));
+  var left=miss.length?' <b>חסר: '+miss.join(', ')+'.</b>':'';
+  if(h2) h2.insertAdjacentHTML('afterend', f.k ? '<div class="okbox">✓ הפרטים מבש״ן.'+left+'</div>' :
+    '<div class="note" style="font-weight:800">'+(bashanOn()?'חפש את הלקוח בשדה החיפוש, או השלם ידנית.':'השלם את הפרטים מההודעה או מהמשרד.')+left+'</div>');
+  if(f.k && f.card===String(f.k.cust)){ draft.bsh={cust:f.card, block:f.k.block||null}; var bi=document.getElementById('hBshInfo'); if(bi) bi.innerHTML=bshLines(f.k); }
   var first=document.getElementById(!f.name?'hName':!f.city?'hCity':''); if(first) setTimeout(function(){ try{ first.focus(); }catch(e){} }, 50);
 }
 /* 🔍 Q28 — the hot order's Bashan search (the driver's card: field data only — bashan-api without for=office) */
@@ -1890,6 +1779,48 @@ async function bshPick(c){ var my=++bshSeq, box=document.getElementById('hBshLis
   toast('הפרטים מולאו מבש״ן — '+(k.name||k.cust)); }
 document.addEventListener('input',function(ev){ var t=ev.target; if(t && t.id==='hCust' && draft && draft.bsh && t.value.trim()!==draft.bsh.cust){ draft.bsh=null; var bi=document.getElementById('hBshInfo'); if(bi) bi.innerHTML=''; return; }   /* another customer now — the Bashan lines were his (Jarvis #460) */
   if(!t || t.id!=='hBsh') return; clearTimeout(bshTm); var v=t.value; bshTm=setTimeout(function(){ bshSearch(v.trim()); }, 350); });
+/* ✅ נדיר 11/12: the office's screenshot hides the last digit of the customer number (the blue box), so "99019" was read as "9901" — another
+   customer's card, block and phones on the stop, and the report and an invoice request on him too. A number that did not come from
+   Bashan is now checked there: the same customer = a shared phone, the whole name, the same address, or half the name and the street. */
+function sameWords(a,b){ var x=normName(a), y=normName(b); if(!x.length || !y.length) return 0;
+  return x.filter(function(w){ return y.some(function(v){ return w===v || (w.length>3 && v.length>3 && lev(w,v)<=1); }); }).length/Math.min(x.length,y.length); }
+function phTail(p){ return String(p||'').replace(/\D/g,'').replace(/^972/,'').replace(/^0/,''); }
+function phonesOfCard(k){ return (k.phones||[]).map(function(p){ return phTail(p && p.num!=null ? p.num : p); }).concat(phTail(k.phone)).filter(function(p){ return p.length>=8; }); }
+/* loose: for a warning on the screen — half the name is enough. A wrong warning is worse there than in choosing a customer */
+function sameCust(o,k,loose){ var ph=(o.phones||[]).map(phTail).filter(function(p){ return p.length>=8; }), kp=phonesOfCard(k);
+  var nm=sameWords(o.name,k.name), st=sameWords(o.street,k.street)>=.5, hs=String(o.house||'').trim() && String(o.house).trim()===String(k.house||'').trim();
+  if(ph.some(function(p){ return kp.indexOf(p)>=0; })) return true;
+  var ap=function(x){ return String(x.apt||'').trim(); }, flat=!(ap(o) && ap(k) && ap(o)!==ap(k));   /* a building: the neighbour has the same street and number (Jarvis #558) */
+  return (nm>=1 && (loose || Math.min(normName(o.name).length, normName(k.name).length)>=2)) || (nm>=.5 && (loose || st)) || !!(loose && st && hs && flat && (!o.city || !k.city || sameWords(o.city,k.city)>=.5)); }
+/* {k} the answer · {gone} no such customer · {} no connection (never longer than 8 seconds: the driver is waiting) */
+async function bshGet(path){ try{ var r=await Promise.race([botFetch('/api/bashan/'+path), new Promise(function(_,no){ setTimeout(function(){ no(new Error('slow')); }, 8000); })]);
+  return r.ok ? {k:await r.json()} : r.status===404 ? {gone:true} : {}; }catch(e){ return {}; } }
+/* the customer by his phones, then name and street. Only one that fits is taken; two that fit → the one whose number starts as was read */
+async function bshFind(o, card){ var qs=(o.phones||[]).map(function(p){ return String(p||'').replace(/\D/g,''); }).filter(function(p){ return p.length>=9; }).slice(0,2), w=normName(o.name).slice(0,2);
+  if(w.length) qs.push(w.concat(normName(o.street).slice(-1)).slice(0,3).join(' ')); if(w.length>1 && o.street) qs.push(w.join(' '));
+  for(var i=0;i<qs.length;i++){ var byPh=/^\d+$/.test(qs[i]), r=await bshGet('search?q='+encodeURIComponent(qs[i])); if(!r.k) return {off:true};
+    var m=(r.k.hits||[]).filter(function(h){ return sameCust(o,h) || (byPh && sameWords(o.name,h.name)>=.5); }), pre=card ? m.filter(function(h){ return String(h.cust).indexOf(card)===0; }) : [];
+    var one=m.length===1 ? m[0] : pre.length===1 ? pre[0] : null; if(one) return {hit:one}; }
+  return {}; }
+/* a stop whose number was typed or read from a screenshot (the journal's numbers come from Bashan) */
+function custTyped(s){ return !!(s && s.hot && s.kind!=='task' && s.src!=='bashan' && bcCustOf(s)); }
+function custWrong(s,k){ return custTyped(s) && s.custOk!==String(k.cust) && !sameCust(s,k,true); }
+function custWarn(s){ return s.custBad && s.custBad===bcCustOf(s) && custTyped(s) && bashanOn() ? '<button class="linkish" type="button" data-sheet="bcard" data-preset="'+esc(s.id)+'" style="display:inline;padding:0 6px;color:var(--bad);font-weight:800">⚠️ מספר הלקוח לא תואם — לתקן</button>' : ''; }
+var hotBusy=false;
+async function checkHot(){ if(hotBusy || !bashanOn()) return; hotBusy=true; var ch=false;
+  try{ var L=state.stops.filter(function(s){ return custTyped(s) && s.custChk!==bcCustOf(s); }).slice(0,3);
+    for(var i=0;i<L.length;i++){ var s=L[i], c=bcCustOf(s), r=await bshGet('customer/'+c); if(!r.k && !r.gone) break; if(bcCustOf(s)!==c) continue;
+      s.custChk=c; s.custBad=s.custOk!==c && (r.gone || custWrong(s,r.k)) ? c : ''; ch=true; if(s.custBad) toast('⚠️ '+s.name+': מספר הלקוח לא תואם לבש״ן'); }
+  }finally{ hotBusy=false; }
+  if(ch){ save(); if(!document.querySelector('.scrim')) render(); } }
+/* the number on the order is someone else's: nothing of him is shown — who the customer probably is, and one tap to fix */
+async function bcOther(s, my){ var box=document.getElementById('bcBody'), c=bcCustOf(s); if(!box) return; if(s.custBad!==c){ s.custBad=s.custChk=c; save(); }
+  var head='<div class="note" style="background:var(--bad-bg);color:var(--bad);font-weight:800">⚠️ מספר הלקוח בהזמנה ('+esc(c)+') לא תואם ללקוח הזה בבש״ן. כנראה נקרא לא נכון מהצילום.</div>', keep='<button class="btn btn-ghost btn-sm" type="button" data-bcok="'+esc(c)+'">המספר נכון — הצג את הכרטיס</button>';
+  box.innerHTML=head+'<p class="hint">מחפש את הלקוח הנכון…</p>';
+  var x=await bshFind(s,c); box=document.getElementById('bcBody'); if(my!==bcSeq || !box) return;
+  box.innerHTML=head+(x.hit ? '<div class="mem"><b>הלקוח בבש״ן</b><span>'+esc(x.hit.name)+' · <span class="num">'+esc(x.hit.cust)+'</span></span><span>'+bshHitLine(x.hit)+'</span></div><button class="btn btn-accent" type="button" data-bcfix="'+esc(x.hit.cust)+'">✓ זה הלקוח — תקן בהזמנה</button>' : x.off ? '<p class="hint">אין כרגע חיבור לבש״ן — נסה שוב.</p>' : '<p class="hint">לא מצאתי אותו בבש״ן לפי הטלפון, השם והרחוב. כדאי לברר במשרד.</p>')+keep; }
+async function bcFix(cust){ var s=byId(sheetPreset); if(!s) return; var r=await bshGet('customer/'+cust); if(!r.k){ toast('אין קליטה — נסה שוב'); return; }
+  s.cust=String(r.k.cust); s.custChk=s.cust; s.custBad=''; if(r.k.block) s.block=r.k.block; else delete s.block; save(); render(); openSheet('bcard', s.id); toast('✓ מספר הלקוח תוקן ל־'+s.cust); }
 /* 👤 Q3/Q4 (נדיר 09/12): the customer's card from Bashan, on every stop. Live when there is reception; a card opened today is kept
    on the phone for the day (no reception → that copy, with its time), and gone the next day. Only the driver's card — no mails, receipts or office fields. */
 var BC_LS='gazgal-bcard';
@@ -1905,14 +1836,16 @@ function bcHtml(k, at, off){
   return '<p class="hint" style="margin:0">'+(off?'📵 אין קליטה — ':'🟢 ')+'מבש״ן, נכון ל־'+hm+' · צרכן <span class="num">'+esc(k.cust)+'</span></p>'+
     '<div class="addr">'+esc([[k.street,k.house].filter(Boolean).join(' '), k.ent?'כניסה '+k.ent:'', k.floor?'קומה '+k.floor:'', k.apt?'דירה '+k.apt:''].filter(Boolean).join(', '))+'<span class="city">'+esc(k.city||'')+'</span></div>'+
     bshLines(k, true)+
-    (ph.length ? '<div class="list">'+ph.map(function(p){ return '<a class="btn btn-ghost btn-sm" style="text-decoration:none;justify-content:space-between" href="tel:'+esc(String(p.num).replace(/[^\d+]/g,''))+'"><span>'+esc(p.label||p.kind||'טלפון')+'</span><span class="num" dir="ltr">'+esc(p.num)+'</span></a>'; }).join('')+'</div>' : '')+
+    (ph.length ? '<div class="list">'+ph.map(function(p){ return '<a class="btn btn-ghost btn-sm" style="text-decoration:none;display:flex;align-items:center;justify-content:space-between" href="tel:'+esc(String(p.num).replace(/[^\d+]/g,''))+'"><span>'+esc(p.label||p.kind||'טלפון')+'</span><span class="num" dir="ltr">'+esc(p.num)+'</span></a>'; }).join('')+'</div>' : '')+
     ((k.supplies||[]).length ? '<div class="note"><b>🛢️ אספקות אחרונות</b>'+(k.pace?' · בערך כל '+(Number(k.pace)||0)+' ימים':'')+'<br>'+k.supplies.map(function(x){ return esc(x.date)+' · '+esc((x.items||[]).map(function(i){ return i.desc+(i.qty>1?' ×'+i.qty:''); }).join(', '))+(x.total?' · '+money(x.total):'')+(x.paid?' · שולם':''); }).join('<br>')+'</div>' : '')+
     (k.truncated?'<p class="hint">יש עוד בכרטיס — המשרד רואה הכול.</p>':''); }
 var bcSeq=0;
-async function bcLoad(cust){ var my=++bcSeq, box=document.getElementById('bcBody'); if(!box) return;
-  var kept=bcStore().cards[cust]; if(kept) box.innerHTML=bcHtml(kept.k, kept.at, false)+'<p class="hint">מרענן מבש״ן…</p>';
-  var k=null; try{ var r=await botFetch('/api/bashan/customer/'+encodeURIComponent(cust)); if(r.ok) k=await r.json(); }catch(e){}
+async function bcLoad(cust, s){ var my=++bcSeq, box=document.getElementById('bcBody'); if(!box) return;
+  var kept=bcStore().cards[cust]; if(kept && custWrong(s,kept.k)){ bcOther(s,my); return; } if(kept) box.innerHTML=bcHtml(kept.k, kept.at, false)+'<p class="hint">מרענן מבש״ן…</p>';
+  var r=await bshGet('customer/'+encodeURIComponent(cust)), k=r.k||null;
   box=document.getElementById('bcBody'); if(my!==bcSeq || !box) return;
+  if(r.gone && s && s.custOk===cust){ box.innerHTML='<p class="hint">אין כרטיס עם המספר הזה בבש״ן. כדאי לברר במשרד.</p>'; return; }   /* he said the number is right: not asked again (Jarvis #558) */
+  if(custTyped(s) && (r.gone || (k && k.cust && custWrong(s,k)))){ bcOther(s,my); return; }
   if(k && k.cust){ bcKeep(k); box.innerHTML=bcHtml(k, Date.now(), false); return; }
   box.innerHTML = kept ? bcHtml(kept.k, kept.at, true) : '<p class="hint">אין כרגע חיבור לבש״ן, ואין עותק מהיום בטלפון. נסה שוב כשיש קליטה, או התקשר למשרד.</p>'; }
 function updHotAmt(){ var a=document.getElementById('hAmt'); if(!a||!draft||!draft.q) return;
@@ -1938,7 +1871,7 @@ async function urgentRoute(id){
    only as often as it must: every 60 s while the screen is on — new messages, the office's answer to an order typed in
    the field, and the office's changes to an order (paid at the office / cancelled: the driver must know before he
    collects) — and every 3 min for journals, tasks and the shared lists (also in the background). Coming back to the
-   app asks at once. It reads the screenshot itself (readCard above), and tells the bot what the driver did.
+   app asks at once. It tells the bot what the driver did.
    The phone is connected once: it makes a random key, and the driver approves it by sending "חבר 1234" to the bot. */
 var BOT_API = location.hostname==='localhost' ? 'http://localhost:8787' : 'https://bot.gazgal.com';
 var BOT_KEY_LS='gazgal-bot-key', INBOX_LS='gazgal-inbox';
@@ -2017,7 +1950,7 @@ function livePayload(pos){
     if(x.hot && x.kind!=='task') o.h=1;   /* תום-לי 10/11 (fb-c34a6db6, #164): an order added during the day, not from the journal — the office marks it ⭐ (a task is not an order: Jarvis, #214) */
     return o; };
   var next=pend.map(function(x){ var o=row(x,'next'); o.d = prevPt && x.pt ? driveMin(prevPt,x.pt) : Math.max(3, avg-svc); prevPt=x.pt||null; return o; });
-  return { day:dayOf(), phase:state.phase, driver:state.driver, journals:journalNos(), avg:avg, svc:svc, go:go?go.leftAt:0,
+  return { v:APP_VER, day:dayOf(), phase:state.phase, driver:state.driver, journals:journalNos(), avg:avg, svc:svc, go:go?go.leftAt:0,
     lastAt:lastAt,
     stops: done().slice().sort(function(a,b){ return ((a.result||{}).at||0)-((b.result||{}).at||0); }).map(function(x){ return row(x, x.status==='delivered'?'done':'failed'); })
       .concat(next),
@@ -2077,6 +2010,7 @@ function debtHtml(x){ var d=x.debt; if(!d) return '';
     (d.via==='parent'?'<br>החוב רשום על כרטיס החיוב שלו (כרטיס האב).':'')+'<br>לגבות לפני האספקה, או לתאם עם המשרד.</div>'; }
 async function pollMore(){
   if(!BOT_API || bot.status!=='active') return;
+  checkHot();   /* a hot order's customer number, against Bashan */
   try{
     var r=await botFetch('/api/journals'); if(r.ok){ var j=await r.json(), before=bot.journals.length; bot.journals=j.journals||[];
       if(bot.journals.length>before){ toast('📄 הגיע יומן מהמשרד'); if(!document.querySelector('.scrim')) render(); } }
@@ -2166,13 +2100,6 @@ async function openInboxMsg(id){
   if(m.has_image){ try{ var r=await botFetch('/api/image/'+encodeURIComponent(id)); if(r.ok) blob=await r.blob(); }catch(e){} if(!blob){ toast('אין קליטה — הצילום לא ירד. נסה שוב.'); return; } }
   if(m.status==='new'){ m.status='seen'; saveInbox(); try{ botFetch('/api/ack',{method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({id:id, status:'seen'})}); }catch(e){} }
   closeSheet(); bot.ackId=id; officeIn={blob:blob, text:m.text||''}; openSheet('office');
-  if(!blob) runOfficeText();
-}
-/* a text-only message (e.g. a cancellation without a screenshot) */
-function runOfficeText(){
-  var box=document.getElementById('offBox'); if(!box) return;
-  var msg=parseMsg(officeIn.text), f={phones:msg.phones.slice(), card:(officeIn.text.match(/(?:כרטיס|לקוח|צרכן)\D{0,3}(\d{3,6})/)||['',''])[1], name:''};
-  draft={office:true, f:f, msg:msg, match:matchStop(f)}; box.innerHTML=officeResultHtml();
 }
 async function pairAdmin(){
   var inp=document.getElementById('adminCode'), err=document.getElementById('pairErr'), code=inp?inp.value:''; if(!code) return;
@@ -2258,8 +2185,11 @@ function topbar(){
     inboxBtn()+'<button type="button" class="ctx" data-sheet="more">⋯ עוד</button>'+
     '<span class="cash num">'+money(t.cash+t.cheque)+'<small>בקופה</small></span></div>'+
   '<div class="row"><span class="j">'+(state.source==='none' ? 'אין יומן טעון' : 'יומן '+esc(state.activeJ||state.journal)+(state.activeJ?' (מסונן)':state.journals.length>1?' +'+(state.journals.length-1):'')+' · '+esc(state.day||state.date)+(state.driver?' · '+esc(state.driver):''))+'</span>'+
-    '</div>'+truckLine()+'</div>';
+    '</div>'+truckLine()+updNote()+'</div>';
 }
+/* נדיר 11/12: his phone was days behind (no 🔍 in the hot order) and nothing on the screen said so. A new version that is ready shows
+   here, with the button; the day and the route are kept (they are saved on the phone). ✕ — not now, until the app is opened again */
+function updNote(){ return swReg && swReg.waiting && !swLater ? '<div class="row"><button type="button" class="ctx acc" data-upd="go">⬆️ גרסה חדשה — עדכן עכשיו</button><button type="button" class="ctx" data-upd="later" aria-label="לא עכשיו">✕</button></div>' : ''; }
 function inboxBtn(){
   if(!BOT_API || bot.status!=='active') return '';
   var k=openMsgs().length;
@@ -2457,7 +2387,7 @@ function viewRoute(){
     out+='<section class="card next" aria-label="העצירה הבאה">'+
       '<span class="eyebrow">העצירה הבאה · '+(d.length+1)+' מתוך '+state.stops.length+(c.hot?' · הזמנה חמה':'')+(c.id && !c.hot?' · הזמנה '+esc(c.id):'')+'</span>'+
       '<div class="name">'+esc(c.name)+(c.point?' <span class="tag t-info">📍 '+esc(c.point)+'</span>':'')+'</div>'+
-      (custNo(c)||c.fromJournal ? '<div class="custline num">'+(custNo(c)?'צרכן <b>'+esc(custNo(c))+'</b>'+bcBtn(c):'')+(c.fromJournal?' · <span class="tag t-warn">מיומן '+esc(c.fromJournal)+'</span>':'')+'</div>' : '')+
+      (custNo(c)||c.fromJournal ? '<div class="custline num">'+(custNo(c)?'צרכן <b>'+esc(custNo(c))+'</b>'+bcBtn(c)+custWarn(c):'')+(c.fromJournal?' · <span class="tag t-warn">מיומן '+esc(c.fromJournal)+'</span>':'')+'</div>' : '')+
       '<div class="addr">'+esc(addr(c))+'<span class="city">'+esc(c.city)+(c.cityGuess?' ?':'')+(c.hood?' · '+esc(c.hood):'')+'</span></div>'+
       debtHtml(c)+badge(c)+pills(c)+
       (c.note?'<div class="note">📝 '+esc(c.note)+'</div>':'')+
@@ -3240,8 +3170,8 @@ function openSheet(kind,preset){
   }
   if(kind==='bashanpick'){
     var have={}; (state.journals||[]).forEach(function(j){ have[j.no]=1; });
-    html='<h2>איזה יומן לטעון?</h2><p class="muted" style="margin:0">יש לך היום '+(bot.bshList||[]).length+' יומנים בבש״ן.</p><div class="list">'+
-      (bot.bshList||[]).map(function(j){ return '<button type="button" class="li" data-bshj="'+esc(j.no)+'"><span class="n">📥</span><div><div class="t num">יומן '+esc(j.no)+'</div><div class="s num">'+esc(j.count||0)+' הזמנות'+(have[j.no]?' · כבר טעון — יתווספו רק חדשות':'')+'</div></div><span></span></button>'; }).join('')+
+    html='<h2>איזה יומן לטעון?</h2><p class="muted" style="margin:0">יש לך '+(bot.bshList||[]).length+' יומנים בבש״ן.</p><div class="list">'+
+      (bot.bshList||[]).map(function(j){ return '<button type="button" class="li" data-bshj="'+esc(j.no)+'"><span class="n">📥</span><div><div class="t num">יומן '+esc(j.no)+'</div><div class="s num">'+esc(j.count||0)+' הזמנות'+(j.open!==undefined && j.open!==j.count?(j.open?' · '+esc(j.open)+' עוד פתוחות':' · הכול סופק'):'')+(j.date?' · הופק ב־'+esc(j.date):'')+(have[j.no]?' · כבר טעון — יתווספו רק חדשות':'')+'</div></div><span></span></button>'; }).join('')+
       '</div><button class="btn btn-ghost btn-sm" type="button" data-close>ביטול</button>';
   }
   if(kind==='resetday'){
@@ -3254,15 +3184,7 @@ function openSheet(kind,preset){
   if(kind==='office'){
     if(!(officeIn && officeIn.blob)) draft={};
     var shared=officeIn && officeIn.blob;
-    html='<h2>📥 הודעה מהמשרד</h2>'+
-      (shared ? '<img class="thumb" style="width:100%;height:auto;max-height:200px;object-fit:contain" src="'+URL.createObjectURL(officeIn.blob)+'" alt="הצילום מהמשרד">'+
-          '<div class="field"><label for="offText">הטקסט מההודעה</label><textarea class="inp" id="offText">'+esc(officeIn.text||'')+'</textarea>'+
-          '<p class="hint">הטקסט לא הגיע עם התמונה? העתק אותו מוואטסאפ, הדבק כאן ולחץ "עדכן".</p><button class="btn btn-ghost btn-sm" type="button" id="offReparse">עדכן לפי הטקסט</button></div>'
-        : '<p class="hint">בוואטסאפ: לחיצה ארוכה על התמונה ← שתף ← "סבב גזגל". או כאן: בוחרים את התמונה מהגלריה ומדביקים את הטקסט שמתחתיה.</p>'+
-          '<label class="filebtn">🖼️ בחר את הצילום<input type="file" accept="image/*" data-photo="offImg"></label><span id="offImgPrev"></span>'+
-          '<div class="field"><label for="offText">הטקסט מההודעה</label><textarea class="inp" id="offText" placeholder="למשל: אספקה מילוי 2*12 שולם באשראי 050…"></textarea></div>'+
-          '<button class="btn btn-accent" type="button" id="offRead">קרא</button>')+
-      '<div id="offBox"></div>';
+    html='<h2>📥 הודעה מהמשרד</h2>'+(shared ? '<img class="thumb" style="width:100%;height:auto;max-height:200px;object-fit:contain" src="'+URL.createObjectURL(officeIn.blob)+'" alt="הצילום מהמשרד">' : '')+'<div id="offBox" style="display:grid;gap:10px"></div>';
   }
   if(kind==='facility'){
     draft={fac:{}, swap:preset==='swap', pink:null, where:(preset==='רמפה'?'רמפה':preset==='נהג'?'נהג':'מתקן'), sw:{}, to:'', oldPlate:myPlate()};
@@ -3296,13 +3218,13 @@ function openSheet(kind,preset){
   if(kind==='split'){ html=splitSheet(c); }
   if(kind==='handover'){ html=handSheet(c); }
   if(kind==='bcard'){ var bcc=bcCustOf(c);
-    html='<h2>👤 '+esc(c.name||'כרטיס לקוח')+'</h2><div id="bcBody"><p class="hint">טוען מבש״ן…</p></div><button class="btn btn-ghost btn-sm" type="button" data-close>סגור</button>';
-    setTimeout(function(){ if(bcc) bcLoad(bcc); }, 0); }
+    html='<h2>👤 '+esc(c.name||'כרטיס לקוח')+'</h2><div id="bcBody" style="display:grid;gap:10px"><p class="hint">טוען מבש״ן…</p></div><button class="btn btn-ghost btn-sm" type="button" data-close>סגור</button>';
+    setTimeout(function(){ if(bcc) bcLoad(bcc, c); }, 0); }
   if(kind==='peek'){
     var pk=c, pkp=parkOf(pk);
     html='<h2>'+esc(pk.name)+(pk.point?' · 📍 '+esc(pk.point):'')+'</h2>'+
       '<div class="addr">'+esc(addr(pk))+'<span class="city">'+esc(pk.city)+'</span></div>'+
-      (custNo(pk)?'<div class="custline num" style="margin:0">צרכן <b>'+esc(custNo(pk))+'</b>'+bcBtn(pk)+(pk.id && !pk.hot?' · הזמנה '+esc(pk.id):'')+'</div>':'')+
+      (custNo(pk)?'<div class="custline num" style="margin:0">צרכן <b>'+esc(custNo(pk))+'</b>'+bcBtn(pk)+custWarn(pk)+(pk.id && !pk.hot?' · הזמנה '+esc(pk.id):'')+'</div>':'')+
       badge(pk)+pills(pk)+(pk.note?'<div class="note">📝 '+esc(pk.note)+'</div>':'')+(pkp?'<div class="mem"><b>📍 חנייה</b><span>'+esc(pkp)+'</span></div>':'')+
       actsHtml(pk)+(pk.kind==='task'?'':splitBtn(pk))+taskBtn(pk)+handBtn(pk)+amBtn(pk)+
       '<div class="grid2"><button class="btn btn-accent btn-sm" type="button" data-first="'+esc(pk.id)+'">⤒ עבור עכשיו</button><button class="btn btn-bad btn-sm" type="button" data-urgent="'+esc(pk.id)+'">🚨 דחוף</button></div>'+
@@ -3331,6 +3253,7 @@ function openSheet(kind,preset){
     backupCard()+botCard()+
     '<button class="btn btn-ghost btn-sm" type="button" data-view="history">📚 דוחות קודמים</button>'+
     '<button class="btn btn-ghost btn-sm" type="button" data-sheet="metrics">📈 מדדים (בטלפון בלבד)</button>'+
+    '<button class="btn btn-ghost btn-sm" type="button" data-upd="check">⬆️ גרסה '+APP_VER+' · בדוק אם יש עדכון</button>'+
     '<button class="btn btn-ghost btn-sm" type="button" data-close>סגור</button>'; }
   if(kind==='metrics'){ html='<h2>📈 מדדים</h2><p class="hint">זמן, לחיצות ושגיאות לכל עצירה — להשוואת לפני/אחרי. נשמר רק בטלפון, לא נשלח למשרד.</p>'+
     '<div id="mxBody">טוען…</div><button class="btn btn-ghost btn-sm" type="button" id="mxCopy">העתק JSON</button><button class="btn btn-ghost btn-sm" type="button" data-close>סגור</button>'; }
@@ -3451,7 +3374,7 @@ function openSheet(kind,preset){
     '<button class="btn btn-ghost btn-sm" type="button" data-sheet="freedn">🧾 רק תעודת משלוח, בלי הזמנה</button>'+'<button class="btn btn-ghost btn-sm" type="button" data-sheet="task">🛠 זו מטלה, לא גז — התקנה, בדיקה, איסוף…</button>'+
     '<button class="btn btn-ghost btn-sm" type="button" data-sheet="task" data-preset="pickup">♻️ רק איסוף ריקים — למשל מיכל שהיה בהשאלה</button>'+
     (BOT_API && bot.status==='active' ? '<button class="btn btn-ghost btn-sm" type="button" data-sheet="inbox">📥 הודעות מהבוט'+(newCount()?' ('+newCount()+' חדשות)':'')+'</button>' : '')+
-    '<button class="btn btn-ghost btn-sm" type="button" data-sheet="office">📥 מצילום של המשרד (וואטסאפ)</button>'+'<p class="hint">הזמנה שנכנסה תוך כדי סבב, או הזמנה מודפסת שקיבלת מנהג אחר. מחיר: 12 ק״ג '+money(PRICE['1'])+' · 48 ק״ג '+money(PRICE['2'])+'.</p>'+
+    '<p class="hint">הזמנה שנכנסה תוך כדי סבב, או הזמנה מודפסת שקיבלת מנהג אחר. מחיר: 12 ק״ג '+money(PRICE['1'])+' · 48 ק״ג '+money(PRICE['2'])+'.</p>'+
     '<div class="field"><label for="hName">שם</label><input class="inp" id="hName" autocomplete="off"></div>'+
     '<div class="grid2"><div class="field"><label for="hOrder">מס׳ הזמנה (אם יש)</label><input class="inp num" id="hOrder" inputmode="numeric" autocomplete="off"></div>'+
     '<div class="field"><label for="hCust">מס׳ צרכן (אם יש)</label><input class="inp num" id="hCust" inputmode="numeric" autocomplete="off"></div></div>'+
@@ -3500,7 +3423,7 @@ function openSheet(kind,preset){
   if(kind==='deliver' && c) restoreDeliver(c);
   if(kind==='count') updateCountMsg();
   if(kind==='metrics') fillMetrics();
-  if(kind==='office' && officeIn && officeIn.blob) runOffice();
+  if(kind==='office' && officeIn) runOffice();
   if(kind==='pair') pairStart();
   if(kind==='dn' && c){ if(c.dn) layoutDn(); else initSig(); }
   if(kind==='paycf') layoutDn();
@@ -3520,6 +3443,7 @@ async function drqInit(c){ drq={mode:'typed', cust:String(c.cust)}; var box=docu
   var T=(j && j.today)||[]; if(td && T.length) td.innerHTML='<p class="hint">כבר ביקשו היום: '+T.map(function(x){ return esc(x.kinds.map(function(k){ return k==='inv'?'חשבונית':'קבלה'; }).join(' + '))+' — '+(x.state==='done'?'✓ נשלח':x.state==='ready'?'מוכן במשרד':'⏳ ממתין לבש״ן'); }).join(' · ')+'</p>'; }
 function drqErr(m){ var e=document.getElementById('drqErr'); if(e){ e.textContent=m; e.hidden=!m; } }
 async function drqSend(btn){ var c=byId(sheetPreset); if(!c) return;
+  if(c.custBad && c.custBad===bcCustOf(c)){ drqErr('מספר הלקוח בהזמנה לא תואם לבש״ן — קודם לתקן אותו ב״👤 כרטיס לקוח״, אחרת המסמך יישלח ללקוח אחר.'); return; }
   var kinds=[].slice.call(document.querySelectorAll('[data-drqk][aria-pressed="true"]')).map(function(b){ return b.dataset.drqk; });
   if(!kinds.length){ drqErr('בחר חשבונית, קבלה או שתיהן.'); return; }
   var to=String((document.getElementById('drqTo')||{}).value||'').trim();
@@ -3545,7 +3469,7 @@ function showErr(id,msg){ var e=document.getElementById(id); e.hidden=false; e.t
    and amounts are today's), and only the driver's own input is laid back on top. Photos are not kept — taken again.
    A stop that was closed or changed meanwhile (the office cancelled, another phone, a re-order) is NOT restored, and the
    confirm functions check again before writing — so an interrupted sheet can never write onto a non-pending stop. */
-var APP_VER='3.45', RESUME_LS='gazgal-ui-resume', RESUME_KINDS=['deliver','fail','hot','task','mktask','count','facility','safety','split','fuel','fault','pastecounts','close','order'];
+var APP_VER='3.48', RESUME_LS='gazgal-ui-resume', RESUME_KINDS=['deliver','fail','hot','task','mktask','count','facility','safety','split','fuel','fault','pastecounts','close','order'];
 var STOP_KINDS=['deliver','fail','safety','split'];   /* these write to one stop — restored only while it is still pending */
 var sheetKind='', sheetPreset='', sheetStop='', resumeT=null, sheetDirty=false;
 /* #220 (problems 5, 6): a sheet with something typed in it asks before it is thrown — a tap outside or Android's back; "ביטול"
@@ -3920,8 +3844,9 @@ async function confirmHot(){
   /* 🔍 Q28: picked from Bashan (and still his number) — his block goes with the stop: ⛔ on the card, in "לבדוק לפני יציאה" */
   if(draft.bsh && String(draft.bsh.cust)===cust && draft.bsh.block) s.block=draft.bsh.block;
   botAck('added', name);
+  if(draft.bsh && String(draft.bsh.cust)===cust) s.custChk=s.custOk=cust;   /* chosen from Bashan: no need to ask again */
   if(s.needsOk) setTimeout(flushRequests, 300);
-  addStop(s, draft.pos, name);
+  addStop(s, draft.pos, name); setTimeout(checkHot, 1500);
 }
 function addStop(s, pos, what){
   var c=cur(), arr=state.stops;
@@ -4417,20 +4342,15 @@ document.addEventListener('click',function(ev){
   if(ds.delfac){ var fi=state.facility.findIndex(function(f){ return f.id===ds.delfac; }), fx=state.facility[fi], fph=photos['pink-'+ds.delfac]; delFac(ds.delfac); render();
     if(fx && !fx.swap) toastUndo('נמחק', function(){ state.facility.splice(Math.min(fi, state.facility.length), 0, fx); if(fph){ photos['pink-'+fx.id]=fph; savePhotos(); } save(); render(); toast('הוחזר'); }); else toast('נמחק');   /* #174: a plain record comes back; a truck swap moved trucks — not undone here */
     return; }
-  if(t.id==='offRead'){ var ot=(document.getElementById('offText').value||'').trim(), ob=draft && draft.offImg;
-    if(!ob && !ot){ toast('בחר צילום או הדבק את הטקסט'); return; }
-    fetch(ob||'data:,').then(function(r){ return ob ? r.blob() : null; }).then(function(b){ officeIn={blob:b, text:ot}; t.hidden=true; runOffice(); }); return; }
   if(ds.inbox){ openInboxMsg(ds.inbox); return; }
   if(t.id==='toggleLoc'){ try{ localStorage.setItem('gazgal-share-loc', shareLoc()?'0':'1'); }catch(e){} render(); sendLive(); toast(shareLoc()?'המיקום משותף עם המשרד בזמן הסבב':'המיקום לא נשלח יותר — רק התקדמות הסבב'); return; }
+  if(t.id==='offAgain'){ runOffice(); return; }
   if(t.id==='offDone'){ botAck('dismissed', 'טופל'); closeSheet(); render(); toast('ההודעה סומנה כטופלה'); return; }
   if(t.id==='pairAdmin'){ pairAdmin(); return; }
-  if(t.id==='offReparse'){ if(!draft || !draft.office){ toast('רגע, עוד קורא את הצילום'); return; }
-    draft.msg=parseMsg(document.getElementById('offText').value||''); draft.msg.phones.forEach(function(p){ if(draft.f.phones.indexOf(p)<0) draft.f.phones.push(p); });
-    draft.match=matchStop(draft.f); document.getElementById('offBox').innerHTML=officeResultHtml(); toast('עודכן לפי הטקסט'); return; }
   if(ds.offcancel){ var oc=byId(ds.offcancel); if(oc){ oc.items.forEach(function(i){ i.actual=0; }); oc.status='failed';
       oc.result={reason:CANCEL, text:(draft && draft.msg && draft.msg.text)||'', empties:{1:0,2:0}, cancelled:true}; officeIn=null; botAck('cancelled', oc.name); after('✕ '+oc.name+' — בוטל ע״י המשרד'); } return; }
   if(ds.offsame){ if(draft && draft.match){ draft.match.other=false; var ob=document.getElementById('offBox'); if(ob) ob.innerHTML=officeResultHtml(); } return; }
-  if(ds.offnew){ var of=draft.f, om=draft.msg; officeIn=null; openSheet('hot'); draft.fromOffice=true; fillHot(of,om); return; }
+  if(ds.offnew || ds.offadd){ var of=draft.f, om=draft.msg; officeIn=null; openSheet('hot'); draft.fromOffice=true; fillHot(of,om); if(ds.offadd) confirmHot(); return; }
   if(ds.jrload){ loadOfficeJournal(ds.jrload); return; }
   if(t.id==='bshLoad'){ loadBashan(false); return; }
   if(t.id==='bshAdd'){ loadBashan(true); return; }
@@ -4540,6 +4460,9 @@ document.addEventListener('click',function(ev){
   if(ds.handto){ draft.to=ds.handto; draft.toName=ds.handname||''; press('[data-handto]',t); return; }
   if(t.id==='confirmHand'){ confirmHand(); return; }
   if(ds.safety){ draft.safety=ds.safety; press('[data-safety]',t); return; }
+  if(ds.upd){ updTap(ds.upd); return; }
+  if(ds.bcfix){ t.disabled=true; bcFix(ds.bcfix).then(function(){ t.disabled=false; }); return; }
+  if(ds.bcok){ var bs=byId(sheetPreset); if(bs){ bs.custOk=bs.custChk=ds.bcok; bs.custBad=''; save(); render(); openSheet('bcard', bs.id); } return; }
   if(ds.bshc){ bshPick(ds.bshc); return; }   /* 🔍 Q28: a Bashan customer picked in the hot order */
   if(ds.hpay){ draft.pay=ds.hpay; press('[data-hpay]',t); return; }
   if(ds.hpos){ draft.pos=ds.hpos; press('[data-hpos]',t); return; }
@@ -4713,7 +4636,6 @@ document.addEventListener('change',function(ev){
   /* the pink form of the morning facility load, photographed right after the exit count */
   if(t.dataset && t.dataset.photo==='pinkx'){ readPhoto(t.files[0],function(u){ photos['pink-exit']=u; savePhotos(); state.pinkExit=true; save();
     var pv=document.getElementById('pinkxPrev'); if(pv) pv.innerHTML='<img class="thumb" src="'+u+'" alt="הטופס הוורוד">'; toast('הטופס הוורוד נשמר'); }); return; }
-  if(t.dataset && t.dataset.photo==='offImg'){ var fo=t.files && t.files[0]; if(fo && draft){ draft.offImg=URL.createObjectURL(fo); document.getElementById('offImgPrev').innerHTML='<img class="thumb" src="'+draft.offImg+'" alt="הצילום שנבחר">'; } return; }
   if(t.id==='mxCopy'){ try{ navigator.clipboard.writeText(JSON.stringify(window.__mx||{})).then(function(){ toast('הועתק'); }); }catch(e){ toast('לא הצלחתי להעתיק'); } return; }
   if(t.id==='uiFull'){ var uN=Date.now(); state.uiFull=t.checked; state.uiFullAt=uN; lsSet('gazgal-ui-full', {v:t.checked, at:uN}); save(); toast(t.checked?'תצוגה מלאה':'תצוגה פשוטה'); render(); return; }
   if(t.dataset && t.dataset.photo){ var kind=t.dataset.photo;
@@ -4752,14 +4674,34 @@ window.addEventListener('load',function(){
    Updates never land mid-round (FEEDBACK #18): a new version downloads in the background and waits;
    it is switched on only when no round is open — in the first seconds after the app opens, or right
    after "סגור יום". Not on "app went to background": a file picker (PDF import, photo) does that too.
-   During a round the driver just gets a one-time note. */
-var swReg=null, swLaunch=Date.now(), swNoted=false, swSwitching=false;
+   During a round nothing is switched by itself: the driver gets a one-time note and the "עדכן עכשיו" button (updNote).
+   An installed app that stays in memory for days never asks the site for a new version by itself — so it is asked when the app
+   comes back to the screen (at most every 20 minutes), and after an hour away with no round open it may switch (נדיר 11/12). */
+var swLater=false, swAsked=Date.now(), swHid=0, swReg=null, swLaunch=Date.now(), swNoted=false, swSwitching=false;
 function applyUpdate(force){
   var w=swReg && swReg.waiting; if(!w || swSwitching) return;
-  if(state.phase==='route'){ if(!swNoted){ swNoted=true; toast('גרסה חדשה מוכנה — תותקן אחרי סגירת היום'); } return; }
-  if(!force && Date.now()-swLaunch>15000) return; /* never reload under the driver's finger */
+  if(state.phase==='route'){ if(!swNoted){ swNoted=true; toast('גרסה חדשה מוכנה — אפשר לעדכן מהכפתור למעלה. הסבב נשמר'); swShow(); } return; }
+  if(!force && Date.now()-swLaunch>15000){ swShow(); return; } /* never reload under the driver's finger */
   swSwitching=true; w.postMessage('skipWaiting');
 }
+/* the button on the screen — never by redrawing over an open sheet or a field being typed in (it shows with the next draw) */
+function swShow(){ var e=document.activeElement; if(!document.querySelector('.scrim') && !document.querySelector('.loading') && !(e && /^(INPUT|TEXTAREA|SELECT)$/.test(e.tagName))) render(); }
+function updTap(a){
+  if(a==='later'){ swLater=true; render(); return; }
+  if(a==='check'){ if(!swReg){ toast('אין כרגע חיבור לבדיקת עדכון'); return; }
+    if(swReg.waiting){ updTap('go'); return; }
+    toast('בודק אם יש גרסה חדשה…'); swLater=false;
+    swReg.update().then(function(){ if(swReg.waiting){ updTap('go'); return; } toast(swReg.installing ? 'מוריד גרסה חדשה. הכפתור יופיע למעלה כשתהיה מוכנה' : '✓ זו הגרסה האחרונה ('+APP_VER+')'); }).catch(function(){ toast('אין קליטה — נסה שוב'); });
+    return; }
+  var w=swReg && swReg.waiting; if(!w || swSwitching) return;
+  save(); swSwitching=true; toast('מעדכן… הסבב נשמר'); w.postMessage('skipWaiting');
+  setTimeout(function(){ location.reload(); }, 5000);   /* the switch did not come back: the new version is there on the reload */
+}
+document.addEventListener('visibilitychange', function(){
+  if(document.hidden){ swHid=Date.now(); return; } if(!swReg) return;
+  if(swHid && Date.now()-swHid>3600e3){ swLater=false; if(state.phase!=='route' && !document.querySelector('.scrim')) swLaunch=Date.now(); applyUpdate(false); }
+  if(Date.now()-swAsked>20*60e3){ swAsked=Date.now(); swReg.update().catch(function(){}); }
+});
 if('serviceWorker' in navigator && location.protocol==='https:' && !/claude/.test(location.host)){
   window.addEventListener('load',function(){
     navigator.serviceWorker.register('sw.js').then(function(reg){
@@ -4771,7 +4713,7 @@ if('serviceWorker' in navigator && location.protocol==='https:' && !/claude/.tes
 }
 
 /* dev harness: on localhost only, ?pdf=<path> imports that file on load */
-if(location.hostname==='localhost') window.__dbg={readCard:readCard, parseMsg:parseMsg, matchStop:matchStop, tess:tess, ocrWords:ocrWords, cropBin:cropBin, tightBlue:tightBlue, ocrBox:ocrBox, poll:function(){ return pollInbox(false,true); }};
+if(location.hostname==='localhost') window.__dbg={parseMsg:parseMsg, matchStop:matchStop, poll:function(){ return pollInbox(false,true); }};
 window.addEventListener('load',function(){
   try{ if(location.hostname!=='localhost') return; var f=new URLSearchParams(location.search).get('pdf'); if(!f) return;
     fetch(f).then(function(r){ return r.blob(); }).then(function(b){ importPdf(b); }); }catch(e){}
