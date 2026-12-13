@@ -1629,10 +1629,10 @@ function phonesIn(t){ var out=[], m, add=function(p){ if(out.indexOf(p)<0) out.p
   var re=/(0\d{1,2})[\s-]*(\d{7})(?!\d)/g; while((m=re.exec(t))) add(m[1]+'-'+m[2]);
   var rv=/(?:^|\D)(\d{7})\s+(0\d{1,2})(?!\d)/g; while((m=rv.exec(t))) add(m[2]+'-'+m[1]);
   return out; }
-/* ================= office messages: "כרטיס 18677" and what to do =================
+/* ================= office messages: "כרטיס <n>" and what to do =================
    נדיר 11/12: the office sends the order by the customer number alone; the name, address and phones come from Bashan, here on
    the phone. The screenshots of Bashan are not read any more (the reading lost digits of the number). The message (office.html, soText):
-     כרטיס 99019 · <name> · הזמנה 171999      ← the first line: who
+     כרטיס 99759 · <name> · הזמנה 171999      ← the first line: who
      אספקה מילוי 5*12 + 2*48 · שולם          ← what, as always written
      <a note>                                                                                               */
 function offHead(t){ var m=/^\s*כרטיס (\d{1,6})(?!\d)([^\n]*)\n([\s\S]*)$/.exec(String(t||'').replace(/\r/g,'')); if(!m) return null;
@@ -1779,7 +1779,7 @@ async function bshPick(c){ var my=++bshSeq, box=document.getElementById('hBshLis
   toast('הפרטים מולאו מבש״ן — '+(k.name||k.cust)); }
 document.addEventListener('input',function(ev){ var t=ev.target; if(t && t.id==='hCust' && draft && draft.bsh && t.value.trim()!==draft.bsh.cust){ draft.bsh=null; var bi=document.getElementById('hBshInfo'); if(bi) bi.innerHTML=''; return; }   /* another customer now — the Bashan lines were his (Jarvis #460) */
   if(!t || t.id!=='hBsh') return; clearTimeout(bshTm); var v=t.value; bshTm=setTimeout(function(){ bshSearch(v.trim()); }, 350); });
-/* ✅ נדיר 11/12: the office's screenshot hides the last digit of the customer number (the blue box), so "99019" was read as "9901" — another
+/* ✅ נדיר 11/12: the office's screenshot hides the last digit of the customer number (the blue box), so "99759" was read as "9975" — another
    customer's card, block and phones on the stop, and the report and an invoice request on him too. A number that did not come from
    Bashan is now checked there: the same customer = a shared phone, the whole name, the same address, or half the name and the street. */
 function sameWords(a,b){ var x=normName(a), y=normName(b); if(!x.length || !y.length) return 0;
@@ -2717,7 +2717,7 @@ function docHtml(){
   R.groups.forEach(function(g){
     var d=g.stops.filter(function(s){ return s.status==='delivered'; }).length;
     rows+='<tr class="grp"><td colspan="13">'+(g.from ? 'הזמנות מיומן '+esc(g.no)+' של נהג אחר — למשוך ליומן '+esc(state.journal) : 'יומן '+esc(g.no))+' · '+d+' מתוך '+g.stops.length+' סופקו</td></tr>';
-    g.stops.forEach(function(s){ rows+=orderRow(s); });
+    annexOrder(g.stops).forEach(function(s){ rows+=orderRow(s); });
   });
   var p2='<div class="paper flow">'+docHead('נספח — פירוט הזמנות')+
     '<table class="wide ord"><thead><tr><th rowspan="2">✓</th><th rowspan="2">שורה</th><th rowspan="2">הזמנה</th><th rowspan="2">צרכן</th><th rowspan="2">שם וכתובת</th><th colspan="2">הוזמן</th><th colspan="2">סופק</th><th colspan="2">ריקים</th><th rowspan="2">תשלום</th><th rowspan="2">הערה בהזמנה</th><th rowspan="2">הערה למשרד</th></tr>'+
@@ -2725,6 +2725,10 @@ function docHtml(){
     '<div class="foot"><span class="pg"></span><span>✓ = לסימון הפקידה · מודגש = שונה מההזמנה</span></div></div>';
   return p1+p2;
 }
+/* the annex in Bashan's running order number, as the office closes the day (תום-לי fb-c60ee88c, 13/12) — not the route's order.
+   Without a number (a hot order, a delivery note without an order, a task): after them, in the route's order */
+function annexOrder(stops){ var no=function(s){ var n=parseInt(String(s.orderNo||'').trim(),10);   /* "50213-1" is 50213, not 502131 (Jarvis #571) */ return n>0 ? n : Infinity; };
+  return stops.map(function(s,i){ return {s:s, i:i, n:no(s)}; }).sort(function(a,b){ return a.n===b.n ? a.i-b.i : a.n<b.n ? -1 : 1; }).map(function(x){ return x.s; }); }
 function stamp(){ var d=new Date(); return d.toLocaleDateString('he-IL')+' '+d.toLocaleTimeString('he-IL',{hour:'2-digit',minute:'2-digit'}); }
 function qtyOf(s,code,actual){ return s.items.filter(function(i){ return i.code===code; }).reduce(function(t,i){ return t+(actual?(i.actual||0):i.qty); },0); }
 function orderRow(s){
@@ -3469,7 +3473,7 @@ function showErr(id,msg){ var e=document.getElementById(id); e.hidden=false; e.t
    and amounts are today's), and only the driver's own input is laid back on top. Photos are not kept — taken again.
    A stop that was closed or changed meanwhile (the office cancelled, another phone, a re-order) is NOT restored, and the
    confirm functions check again before writing — so an interrupted sheet can never write onto a non-pending stop. */
-var APP_VER='3.48', RESUME_LS='gazgal-ui-resume', RESUME_KINDS=['deliver','fail','hot','task','mktask','count','facility','safety','split','fuel','fault','pastecounts','close','order'];
+var APP_VER='3.49', RESUME_LS='gazgal-ui-resume', RESUME_KINDS=['deliver','fail','hot','task','mktask','count','facility','safety','split','fuel','fault','pastecounts','close','order'];
 var STOP_KINDS=['deliver','fail','safety','split'];   /* these write to one stop — restored only while it is still pending */
 var sheetKind='', sheetPreset='', sheetStop='', resumeT=null, sheetDirty=false;
 /* #220 (problems 5, 6): a sheet with something typed in it asks before it is thrown — a tap outside or Android's back; "ביטול"
