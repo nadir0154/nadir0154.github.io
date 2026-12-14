@@ -2172,7 +2172,7 @@ function pendingSend(){ if(typeof bot==='undefined' || !BOT_API || bot.status!==
   state.stops.forEach(function(x){ if(x.dn && x.dn.no && !x.dn.up) n++; if(x.result && x.result.safeUp===false) n++; if(x.needsOk && !x.reqSent) n++; });
   return n; }
 function topbar(){
-  var d=done().length, n=state.stops.length, t=cashTotals(), w=pendingSend(), onRoute=state.phase==='route' && cur();
+  var d=done().length, n=state.stops.length, t=cashTotals(), w=pendingSend(), onRoute=state.phase==='route' && cur(), onDay=state.phase==='route';   /* נדיר 14/12: "+ הזמנה" also after the last stop is done */
   var prog = !n ? (state.source==='none' ? 'אין יומן' : '0 עצירות') : onRoute ? 'עצירה '+Math.min(d+1,n)+' מתוך '+n : state.phase==='morning' ? n+' עצירות · לפני יציאה' : d+' מתוך '+n+' הושלמו';
   return (state.source==='sample' ? '<div class="demo">יומן לדוגמה · הנתונים מומצאים. ייבא את היומן שלך מבש״ן כדי להתחיל.</div>' : '')+
   '<header class="topbar"><div class="row tb1"><span class="prog num">'+prog+'</span>'+
@@ -2180,7 +2180,7 @@ function topbar(){
   '<div class="bar" aria-hidden="true"><i style="width:'+(n?Math.round(d/n*100):0)+'%"></i></div></header>'+
   '<div class="topsub">'+
   '<div class="row tb2">'+
-    (onRoute && state.view==='route' ? '<button type="button" class="ctx acc" data-sheet="hot">+ הזמנה</button>' : '')+
+    (onDay && state.view==='route' ? '<button type="button" class="ctx acc" data-sheet="hot">+ הזמנה</button>' : '')+
     (w ? '<button type="button" class="ctx wait" data-sheet="more">⏳ '+w+' ממתינות לשליחה</button>' : '')+
     inboxBtn()+'<button type="button" class="ctx" data-sheet="more">⋯ עוד</button>'+
     '<span class="cash num">'+money(t.cash+t.cheque)+'<small>בקופה</small></span></div>'+
@@ -2381,7 +2381,9 @@ function viewRoute(){
   var c=cur(), p=routePending(), d=done(), out='<main>'+(clockState().state!=='in'?clockCard():'')+exitCountCard()+botCard()+journalChips();   /* on the round: only until he clocked in — the end of the day has it for the clock-out */
   if(!c){
     out+='<section class="card center"><span class="eyebrow">הסבב הושלם</span><h2 style="font-family:var(--display);font-weight:400;font-size:26px">כל העצירות טופלו</h2>'+
-    '<p class="muted" style="margin:0">עבור ל״סוף יום״ לספירה ולדוח הסגירה.</p><button class="btn btn-accent" type="button" data-view="end">לסוף יום</button></section>';
+    '<p class="muted" style="margin:0">עבור ל״סוף יום״ לספירה ולדוח הסגירה.</p><button class="btn btn-accent" type="button" data-view="end">לסוף יום</button>'+
+    /* נדיר 14/12: an order from the field after the round — it goes in as the next stop, and the round goes on */
+    '<button class="btn btn-ghost" type="button" data-sheet="hot" style="margin-top:8px">+ עוד הזמנה מהשטח</button></section>';
   } else {
     var cpt=ptOf(c), cpk=parkOf(c), mp=memPhotos[c.cust], cts=contacts(c), mob=cts.filter(function(x){ return /^05/.test(x.num); })[0];
     out+='<section class="card next" aria-label="העצירה הבאה">'+
@@ -3473,7 +3475,7 @@ function showErr(id,msg){ var e=document.getElementById(id); e.hidden=false; e.t
    and amounts are today's), and only the driver's own input is laid back on top. Photos are not kept — taken again.
    A stop that was closed or changed meanwhile (the office cancelled, another phone, a re-order) is NOT restored, and the
    confirm functions check again before writing — so an interrupted sheet can never write onto a non-pending stop. */
-var APP_VER='3.49', RESUME_LS='gazgal-ui-resume', RESUME_KINDS=['deliver','fail','hot','task','mktask','count','facility','safety','split','fuel','fault','pastecounts','close','order'];
+var APP_VER='3.50', RESUME_LS='gazgal-ui-resume', RESUME_KINDS=['deliver','fail','hot','task','mktask','count','facility','safety','split','fuel','fault','pastecounts','close','order'];
 var STOP_KINDS=['deliver','fail','safety','split'];   /* these write to one stop — restored only while it is still pending */
 var sheetKind='', sheetPreset='', sheetStop='', resumeT=null, sheetDirty=false;
 /* #220 (problems 5, 6): a sheet with something typed in it asks before it is thrown — a tap outside or Android's back; "ביטול"
