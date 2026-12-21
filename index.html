@@ -547,19 +547,31 @@ function hoMsg(R){ var h=state.handover, g=hoGap(R);
   return g ? '<div class="note" style="color:var(--bad);font-weight:800">⚠ פער: '+esc(hoGapText(g))+'</div>' : '<div class="okbox">✓ תואם לאפליקציה</div>'; }
 function payGap(s){ var p=s.result && s.result.payment; if(!p || p.owed==null || p.method==='none') return 0; return Math.round((p.amount-p.owed)*100)/100; }
 function gapText(s){ var g=payGap(s); return !g ? '' : g<0 ? 'שולם פחות — נשאר חוב '+money(-g)+' (לגבייה '+money(s.result.payment.owed)+')' : 'עודף '+money(g)+' — לשיוך במשרד (חוב ישן / זכות)'; }
-function toast(msg){ var r=document.getElementById('toastRoot'); r.innerHTML='<div class="toast" role="status">'+esc(msg)+'</div>'; clearTimeout(toast.t); toast.t=setTimeout(function(){ r.innerHTML=''; },2600); }
+function toast(msg,ms){ var r=document.getElementById('toastRoot'); r.innerHTML='<div class="toast" role="status">'+esc(msg)+'</div>'; clearTimeout(toast.t); toast.t=setTimeout(function(){ r.innerHTML=''; },ms||2600); }
 /* #174: a deletion that can be undone — at once, with "↶ בטל" for 10 seconds (no "press again") */
 function toastUndo(msg, undo){ var r=document.getElementById('toastRoot'); r.innerHTML='<div class="toast" role="status">'+esc(msg)+' <button class="linkish" type="button" id="toastUndo" style="color:inherit;text-decoration:underline;font-weight:800">↶ בטל</button></div>'; clearTimeout(toast.t);
   document.getElementById('toastUndo').onclick=function(){ clearTimeout(toast.t); r.innerHTML=''; undo(); }; toast.t=setTimeout(function(){ r.innerHTML=''; },10000); }
+/* נדיר 21/12: a photo from a new phone's camera (50MP) read whole as a data: string and decoded at full size took the page down
+   right after "save" — it came back on the delivery, without the photo. Now: drawn from the file itself (no copy of it as text,
+   which was held three times over), the canvas let go at once, the turned photo upright as the phone shows it, a failure said */
 function readPhoto(file,cb){
-  if(!file) return; var fr=new FileReader();
-  fr.onload=function(){ var img=new Image(); img.onload=function(){
-      var k=Math.min(1,900/Math.max(img.width,img.height)), c=document.createElement('canvas');
-      c.width=Math.round(img.width*k); c.height=Math.round(img.height*k);
-      c.getContext('2d').drawImage(img,0,0,c.width,c.height); cb(c.toDataURL('image/jpeg',0.72)); };
-    img.src=fr.result; };
-  fr.readAsDataURL(file);
+  if(!file) return; var MAX=900;
+  function fail(){ toast('📷 התמונה לא נקראה — נסה שוב, או צלם במצלמה ובחר ״🖼️ מהגלריה״', 6000); }
+  function draw(src,w,h){ if(!w || !h){ fail(); return; } var k=Math.min(1,MAX/Math.max(w,h)), c=document.createElement('canvas'), u;
+    c.width=Math.max(1,Math.round(w*k)); c.height=Math.max(1,Math.round(h*k));
+    try{ c.getContext('2d').drawImage(src,0,0,c.width,c.height); u=c.toDataURL('image/jpeg',0.72); }catch(e){ u=''; }
+    c.width=c.height=0; if(u && u.length>100) cb(u); else fail(); }
+  function viaImg(){ var url=URL.createObjectURL(file), img=new Image();
+    img.onload=function(){ URL.revokeObjectURL(url); draw(img,img.naturalWidth,img.naturalHeight); };
+    img.onerror=function(){ URL.revokeObjectURL(url); fail(); }; img.src=url; }
+  viaImg();
 }
+/* the camera open and the app gone meanwhile (Android frees memory for the camera): said once it is back, with the way round */
+var CAM_LS='gazgal-cam-open';
+document.addEventListener('click',function(e){ var t=e.target; if(t && t.matches && t.matches('input[type=file][capture]')) try{ localStorage.setItem(CAM_LS, String(Date.now())); }catch(x){} },true);
+document.addEventListener('visibilitychange',function(){ if(!document.hidden) setTimeout(function(){ try{ localStorage.removeItem(CAM_LS); }catch(x){} },1500); });
+function camLost(){ var t=0; try{ t=Number(localStorage.getItem(CAM_LS))||0; localStorage.removeItem(CAM_LS); }catch(x){}
+  if(t && Date.now()-t<15*60000) toast('📷 האפליקציה נסגרה כשהמצלמה הייתה פתוחה, והתמונה לא נשמרה. אפשר לצלם במצלמה של הטלפון ואז ״🖼️ מהגלריה״ — התמונה לא חובה.', 9000); }
 /* two separate buttons: on Android a single image input often opens only the gallery */
 function photoPick(kind,label){
   return '<div class="photo"><label class="filebtn">📷 '+label+'<input type="file" accept="image/*" capture="environment" data-photo="'+kind+'"></label>'+
@@ -3475,7 +3487,7 @@ function showErr(id,msg){ var e=document.getElementById(id); e.hidden=false; e.t
    and amounts are today's), and only the driver's own input is laid back on top. Photos are not kept — taken again.
    A stop that was closed or changed meanwhile (the office cancelled, another phone, a re-order) is NOT restored, and the
    confirm functions check again before writing — so an interrupted sheet can never write onto a non-pending stop. */
-var APP_VER='3.50', RESUME_LS='gazgal-ui-resume', RESUME_KINDS=['deliver','fail','hot','task','mktask','count','facility','safety','split','fuel','fault','pastecounts','close','order'];
+var APP_VER='3.51', RESUME_LS='gazgal-ui-resume', RESUME_KINDS=['deliver','fail','hot','task','mktask','count','facility','safety','split','fuel','fault','pastecounts','close','order'];
 var STOP_KINDS=['deliver','fail','safety','split'];   /* these write to one stop — restored only while it is still pending */
 var sheetKind='', sheetPreset='', sheetStop='', resumeT=null, sheetDirty=false;
 /* #220 (problems 5, 6): a sheet with something typed in it asks before it is thrown — a tap outside or Android's back; "ביטול"
@@ -4653,6 +4665,7 @@ render();
 startPolling();
 if(state.phase!=='morning' && state.view && state.view!=='route'){ pushHist('view'); histView=true; }   /* back from the screen she was on → "סבב" */
 restoreSheet();
+camLost();
 if(/[?&]share=1/.test(location.search)){
   history.replaceState(null,'',location.pathname);
   caches.open('gazgal-share').then(function(c){ return Promise.all([c.match('shared-image'), c.match('shared-text')]).then(function(r){
