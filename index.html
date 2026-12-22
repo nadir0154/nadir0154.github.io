@@ -1077,6 +1077,19 @@ function cutMatcher(src, jno, fresh, have){
   return function(x){ return !!dup[String(x.id)]; };
 }
 /* one journal into the day — from the PDF or straight from Bashan (📥, #446): the same checks, the same merge */
+/* 22/12 (the drivers' side of #719): what he did before the first journal of the day was loaded stays. A task or an order he added from the office's
+   message, the loading at the depot, the truck he counted: the day was built anew here and they were gone — while the office saw "נכנס לסבב".
+   A stop is never dropped, whatever its day; the depot, the truck and the notes only when they are of today (after a closed day he may have written
+   something in the evening). The day itself is today's: goRoute sets it again when he leaves. → null when there is nothing to keep (as before) */
+function keepEarly(jno, meta, check){
+  if(state.source!=='none') return null;
+  var isToday=function(ms){ return !!ms && dateStr(new Date(ms))===todayStr(); }, same=isToday(state.firstAt), fac=(state.facility||[]).filter(function(f){ return isToday(idMs(f)); });
+  if(!state.stops.length && !fac.length && !(same && (state.truck || state.prevManual || state.pinkExit || state.dayNote))) return null;
+  if(!same) state=migrate(Object.assign(fresh(state), {start:state.start, stops:state.stops, phase:state.phase}));
+  state.facility=fac; state.stops.forEach(function(x){ if(!x.journal) x.journal=jno; });
+  Object.assign(state, {source:'pdf', journal:jno, date:meta.date||'', driver:meta.driver||'נהג', check:check, journals:[]});
+  return {stops:state.stops.length};
+}
 async function applyJournal(res, append, src){
   {
     var tot=res.stops.reduce(function(t,x){ return t+x.total; },0);
@@ -1086,6 +1099,8 @@ async function applyJournal(res, append, src){
     var jno=res.meta.journal||'—';
     res.stops.forEach(function(x){ x.journal=jno; });
     var learned=learnListPrices(res.stops, res.meta.journal); if(learned.length) setTimeout(function(){ toast('💰 מחיר חדש מהיומן: '+learned.join(' · ')); }, 4000);
+    var said=(res.cut ? '⚠ היומן הודפס מוגדל והצד הימני נחתך — מספרי ההזמנה חלקיים, ובהערות ייתכן שחסרה תחילת המשפט. ' : '')+(check.ok ? 'היומן נקרא: '+check.count+' הזמנות' : 'היומן נקרא, אבל יש אי־התאמה — בדוק למטה');   /* the ternary in brackets (Jarvis, #453): it always said "נקרא" */
+    var early=keepEarly(jno, res.meta, check); if(early) append=true;
     if(append && state.source==='pdf'){
       var have={}; state.stops.forEach(function(x){ have[x.id]=1; });
       var cutDup=cutMatcher(src, jno, res.stops, have);
@@ -1096,7 +1111,7 @@ async function applyJournal(res, append, src){
       if(!state.journals.some(function(j){ return j.no===jno; })) state.journals.push({no:jno, date:res.meta.date||'', driver:res.meta.driver||'', check:check});
       state.stops=state.stops.concat(fresh2);
       save(); closeSheet();
-      toast('יומן '+jno+': נוספו '+fresh2.length+' הזמנות'+(skipped?' · '+skipped+' כבר היו':'')+(nowPaid?' · 💳 '+nowPaid+' סומנו ששולמו מראש':''));
+      toast(early ? said+(early.stops ? ' · מה שהוספת לפני היומן נשאר בסבב' : '') : 'יומן '+jno+': נוספו '+fresh2.length+' הזמנות'+(skipped?' · '+skipped+' כבר היו':'')+(nowPaid?' · 💳 '+nowPaid+' סומנו ששולמו מראש':''));
       if(gone.length) setTimeout(function(){   /* after "💰 מחיר חדש" (4 s), not under it */ toast('⚠ '+gone.length+(gone.length>1?' הזמנות כבר לא ביומן':' הזמנה כבר לא ביומן')+' בבש״ן: '+gone.slice(0,3).map(function(x){ return x.name; }).join(', ')+(gone.length>3?'…':'')+' — לברר עם המשרד'); }, 7000);
       if(!fresh2.length){ render(); return true; }
       if(state.phase==='route'){ await autoRoute(true); } else { render(); window.scrollTo(0,0); }
@@ -1107,7 +1122,7 @@ async function applyJournal(res, append, src){
       stops:res.stops, phase:'morning', view:'route', start:state.start||'ofakim', counts:state.counts, memory:state.memory});
     photos={}; savePhotos();
     save(); render(); window.scrollTo(0,0);
-    toast((res.cut ? '⚠ היומן הודפס מוגדל והצד הימני נחתך — מספרי ההזמנה חלקיים, ובהערות ייתכן שחסרה תחילת המשפט. ' : '')+(check.ok ? 'היומן נקרא: '+check.count+' הזמנות' : 'היומן נקרא, אבל יש אי־התאמה — בדוק למטה'));   /* the ternary in brackets (Jarvis, #453): it always said "נקרא" */
+    toast(said);
     return true;
   }
 }
@@ -2025,7 +2040,7 @@ async function pollMore(){
   checkHot();   /* a hot order's customer number, against Bashan */
   try{
     var r=await botFetch('/api/journals'); if(r.ok){ var j=await r.json(), before=bot.journals.length; bot.journals=j.journals||[];
-      if(bot.journals.length>before){ toast('📄 הגיע יומן מהמשרד'); if(!document.querySelector('.scrim')) render(); } }
+      if(bot.journals.length>before) toast('📄 הגיע יומן מהמשרד'); if(bot.journals.length!==before && !document.querySelector('.scrim')) render(); }
   }catch(e){}
   try{ var rt=await botFetch('/api/tasks'); if(rt.ok){ var jt=await rt.json(), had=(bot.tasks||[]).length; bot.tasks=(jt.tasks||[]).filter(function(x){ return !state.stops.some(function(s){ return s.officeTask===x.id; }); });
     if(bot.tasks.length>had){ var nw=bot.tasks[bot.tasks.length-1], nwd=nw.data||{}; toast(nwd.kind==='driverorder' ? '🤝 '+(nwd.fromDriver||'נהג אחר')+' העביר לך הזמנה' : '🛠 מטלה חדשה מהמשרד'); try{ navigator.vibrate && navigator.vibrate([180,80,180]); }catch(e){} if(!document.querySelector('.scrim')) render(); }
@@ -2033,6 +2048,12 @@ async function pollMore(){
   await pollOffice(); if(bot.backupDirty) await doBackup(); pollDebts();   /* the backup first — the server answers by it (Jarvis, #94) */
   syncPlaces().then(syncStands); flushOutbox(); backfillOutbox(); syncTrucks(); syncFleet(); syncCountLog();
 }
+/* נדיר 22/12 (#724): a file that was sent to him by mistake (a technician's service order) stayed on the screen, with no way to close it */
+async function removeOfficeJournal(id){ var jr=bot.journals.filter(function(x){ return x.id===id; })[0]||{};
+  if(!confirm('להסיר את '+(jr.name||'היומן')+' מהמסך?\nהוא לא ייכנס לסבב, והסבב שלך לא משתנה.')) return;
+  try{ var r=await botFetch('/api/journal/'+encodeURIComponent(id)+'/remove',{method:'POST'}); if(!r.ok && r.status!==404) throw 0; }
+  catch(e){ toast('אין קליטה — היומן לא הוסר. נסה שוב.'); return; }
+  bot.journals=bot.journals.filter(function(x){ return x.id!==id; }); render(); toast('✓ היומן הוסר'); }
 async function loadOfficeJournal(id){
   var jr=bot.journals.filter(function(x){ return x.id===id; })[0]; if(!jr) return;
   var blob=null;
@@ -2152,7 +2173,7 @@ function botCard(){
     '<button class="btn btn-accent" type="button" id="restoreDay">↺ שחזר את היום</button></section>';
   (bot.tasks||[]).forEach(function(tk){ var d=tk.data||{}; if(d.kind==='driverorder'){ out+='<button class="btn btn-accent" type="button" data-taskadd="'+esc(tk.id)+'">🤝 הזמנה מ'+esc(d.fromDriver||'נהג אחר')+': '+esc(d.name||'')+(d.city?' · '+esc(d.city):'')+' — '+esc(String(d.text||'').slice(0,50))+' · הוסף לסבב</button>'; return; } out+='<button class="btn btn-accent" type="button" data-taskadd="'+esc(tk.id)+'">🛠 מטלה מהמשרד: '+esc(d.name||'')+(d.city?' · '+esc(d.city):'')+' — '+esc(String(d.text||'').slice(0,50))+' · הוסף לסבב</button>'; });
   bot.journals.forEach(function(j){ out+='<button class="btn btn-accent" type="button" data-jrload="'+esc(j.id)+'">📄 יומן מהמשרד מחכה — '+esc(j.name||'יומן')+' · '+
-    (state.source==='pdf'?'הוסף לסבב':'טען')+'</button>'; });
+    (state.source==='pdf'?'הוסף לסבב':'טען')+'</button><button class="btn btn-ghost btn-sm" type="button" data-jrx="'+esc(j.id)+'">✕ לא שלי — להסיר מהמסך</button>'; });
   var w=openMsgs().length-n;
   if(state.phase==='route') out+='<p class="hint" style="margin:0">🛰 המשרד רואה את התקדמות הסבב'+(shareLoc()?' ואת המיקום שלך':'')+' · <button class="linkish" type="button" id="toggleLoc" style="display:inline;padding:0">'+(shareLoc()?'הפסק לשתף מיקום':'שתף גם מיקום')+'</button></p>';
   if(n || w) out+='<button class="btn btn-accent" type="button" data-sheet="inbox">📥 '+(n?n+' '+(n>1?'הודעות חדשות':'הודעה חדשה'):'')+(n&&w?' · ':'')+(w?w+(w>1?' ממתינות':' ממתינה')+' לטיפול':'')+' מהמשרד</button>';
@@ -2282,6 +2303,8 @@ function pdfHint(){
    : pdfReady===false ? '<p class="err">⚠ קורא ה־PDF לא נטען. צריך קליטה — רענן את הדף ונסה שוב.</p>' : '<p class="hint">בודק את קורא ה־PDF…</p>';
 }
 function journalsCard(){
+  /* out on the road with an order only, and the journal not loaded yet: the way to load it was in the morning screen only (22/12) */
+  if(state.source==='none' && state.phase==='route') return '<section class="card"><h3 style="margin:0">עוד לא נטען יומן</h3>'+(bashanOn() ? '<button class="btn btn-accent" type="button" id="bshLoad">📥 טען יומן מבש״ן</button>' : '')+'<label class="filebtn">📄 ייבוא יומן מבש״ן (PDF)<input type="file" id="imp" accept=".pdf,application/pdf"></label></section>';
   if(state.source!=='pdf' || !state.journals.length) return '';
   var many=state.journals.length>1;
   return '<section class="card"><div class="sec" style="margin:0"><h3>יומנים טעונים</h3><span class="muted num">'+state.journals.length+'</span></div>'+
@@ -3487,7 +3510,7 @@ function showErr(id,msg){ var e=document.getElementById(id); e.hidden=false; e.t
    and amounts are today's), and only the driver's own input is laid back on top. Photos are not kept — taken again.
    A stop that was closed or changed meanwhile (the office cancelled, another phone, a re-order) is NOT restored, and the
    confirm functions check again before writing — so an interrupted sheet can never write onto a non-pending stop. */
-var APP_VER='3.51', RESUME_LS='gazgal-ui-resume', RESUME_KINDS=['deliver','fail','hot','task','mktask','count','facility','safety','split','fuel','fault','pastecounts','close','order'];
+var APP_VER='3.52', RESUME_LS='gazgal-ui-resume', RESUME_KINDS=['deliver','fail','hot','task','mktask','count','facility','safety','split','fuel','fault','pastecounts','close','order'];
 var STOP_KINDS=['deliver','fail','safety','split'];   /* these write to one stop — restored only while it is still pending */
 var sheetKind='', sheetPreset='', sheetStop='', resumeT=null, sheetDirty=false;
 /* #220 (problems 5, 6): a sheet with something typed in it asks before it is thrown — a tap outside or Android's back; "ביטול"
@@ -4370,6 +4393,7 @@ document.addEventListener('click',function(ev){
   if(ds.offsame){ if(draft && draft.match){ draft.match.other=false; var ob=document.getElementById('offBox'); if(ob) ob.innerHTML=officeResultHtml(); } return; }
   if(ds.offnew || ds.offadd){ var of=draft.f, om=draft.msg; officeIn=null; openSheet('hot'); draft.fromOffice=true; fillHot(of,om); if(ds.offadd) confirmHot(); return; }
   if(ds.jrload){ loadOfficeJournal(ds.jrload); return; }
+  if(ds.jrx){ removeOfficeJournal(ds.jrx); return; }
   if(t.id==='bshLoad'){ loadBashan(false); return; }
   if(t.id==='bshAdd'){ loadBashan(true); return; }
   if(ds.bshj){ var ap=!!bot.bshAppend; closeSheet(); loadBashanJournal(ds.bshj, ap); return; }
@@ -4620,7 +4644,7 @@ document.addEventListener('input',function(ev){
 });
 document.addEventListener('input',function(ev){
   var t=ev.target;
-  if(t.id==='dayNote'){ state.dayNote=t.value; save(); }
+  if(t.id==='dayNote'){ if(t.value.trim()) touchDay(); state.dayNote=t.value; save(); }   /* touchDay: written before the journal, it is of today, and stays (Jarvis, #727) */
   if(t.id==='payQ'){ drawPayHist(); }
   if(t.id==='cashAmt'){ t.dataset.touched='1'; }
   if(t.id==='hoCash' || t.id==='hoNq' || t.id==='hoNote'){
@@ -4646,13 +4670,13 @@ document.addEventListener('change',function(ev){
     var pv={}, none=true; document.querySelectorAll('[data-prev]').forEach(function(x){ var r=x.value.replace(/\D/g,''); if(r) none=false; pv[x.dataset.prev]=r?parseInt(r,10):null; });
     pv.km=pv.km||0; pv.gm=pv.gm||0; if(pv.kt==null) pv.kt=pv.km; if(pv.gt==null) pv.gt=pv.gm;   /* no total = no empties */
     if(none) state.prevManual=null;
-    else { if(pv.kt<pv.km || pv.gt<pv.gm) toast('סה״כ המיכלים קטן ממספר המלאים — בדוק שוב');
+    else { touchDay(); if(pv.kt<pv.km || pv.gt<pv.gm) toast('סה״כ המיכלים קטן ממספר המלאים — בדוק שוב');
       state.prevManual={date:'ידני', v:{km:pv.km, gm:pv.gm, kr:Math.max(0,pv.kt-pv.km), gr:Math.max(0,pv.gt-pv.gm)}}; }
     save(); render(); return; }
   if(t.id==='imp'){ var f=t.files && t.files[0]; t.value=''; if(f) importPdf(f); }
   if(t.id==='impAdd'){ var f2=t.files && t.files[0]; t.value=''; if(f2) importPdf(f2, true); }
   /* the pink form of the morning facility load, photographed right after the exit count */
-  if(t.dataset && t.dataset.photo==='pinkx'){ readPhoto(t.files[0],function(u){ photos['pink-exit']=u; savePhotos(); state.pinkExit=true; save();
+  if(t.dataset && t.dataset.photo==='pinkx'){ readPhoto(t.files[0],function(u){ photos['pink-exit']=u; savePhotos(); touchDay(); state.pinkExit=true; save();
     var pv=document.getElementById('pinkxPrev'); if(pv) pv.innerHTML='<img class="thumb" src="'+u+'" alt="הטופס הוורוד">'; toast('הטופס הוורוד נשמר'); }); return; }
   if(t.id==='mxCopy'){ try{ navigator.clipboard.writeText(JSON.stringify(window.__mx||{})).then(function(){ toast('הועתק'); }); }catch(e){ toast('לא הצלחתי להעתיק'); } return; }
   if(t.id==='uiFull'){ var uN=Date.now(); state.uiFull=t.checked; state.uiFullAt=uN; lsSet('gazgal-ui-full', {v:t.checked, at:uN}); save(); toast(t.checked?'תצוגה מלאה':'תצוגה פשוטה'); render(); return; }
