@@ -476,7 +476,8 @@ function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g,function(c){ ret
 function money(n){ n=Math.round((+n||0)*100)/100; return '₪'+n.toLocaleString('he-IL',{minimumFractionDigits:(n%1?2:0),maximumFractionDigits:2}); }
 function fmtD(iso){ var m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(iso||''); return m ? m[3]+'/'+m[2]+'/'+m[1].slice(2) : (iso||''); }
 function addr(s){ var a=(s.street||'')+(s.house?' '+s.house:''); if(s.ent) a+=', כניסה '+s.ent; if(s.apt) a+=', דירה '+s.apt; return a; }
-function navQ(s){ return ((s.street||'')+' '+(s.house||'')+(s.city?', '+s.city:'')).trim(); }
+function navQ(s){ var st=navSt(s), own=String(s.street||''), h=s.house && s.house!=='0' ? s.house : st!==own ? (own.match(/\s(\d{1,3}[א-ת]?)\s*$/)||[])[1]||'' : '';   /* "הנשיא 14" with an empty house: the number is not lost with the old name */
+  return (st+' '+h+(s.city?', '+s.city:'')).replace(/\s+/g,' ').replace(' ,',',').trim(); }   /* the street as it is called today (#730) */
 function itemLabel(i){ return KG[i.code] ? KG[i.code]+' ק״ג' : ITEM_NAME[i.code] || (i.desc||('פריט '+i.code)); }
 function isDep(i){ return /^dep/.test(i.code); }
 function gross(items,actual){ return items.reduce(function(t,i){ return t+(isDep(i)?0:(actual?(i.actual||0):i.qty)*i.price); },0); }
@@ -1011,7 +1012,7 @@ function parseJournal(pages){
   });
   /* Bashan stores brackets mirrored: ")קומה" in the PDF is "(קומה" on paper */
   function fixBr(v){ return String(v||'').replace(/[()]/g,function(ch){ return ch==='(' ? ')' : '('; }); }
-  stops.forEach(function(x){ x.name=fixBr(x.name); x.street=fixBr(x.street); x.note=fixBr(x.note); x.city=fixBr(x.city); });
+  stops.forEach(function(x){ x.name=fixBr(x.name); x.street=fixBr(x.street); x.note=fixBr(x.note); x.city=fixBr(x.city).replace(/\S*@\S*/g,' ').replace(/\s+/g,' ').trim(); });
   /* derive the gross discount from Bashan's own total so the amount always matches the journal */
   var cities={};
   stops.forEach(function(x){ var g=gross(x.items,false); x.discGross = x.total ? Math.round((g-x.total)*100)/100 : 0; if(x.city) cities[x.city]=(cities[x.city]||0)+1; });
@@ -1187,7 +1188,8 @@ async function loadBashanJournal(no, append){
 }
 
 /* ================= walking order on a map =================
-   Only the address (street, house, town) goes to OpenStreetMap — never a name or a phone.
+   Only the address (street, house, town) goes out — to Google through our server (#730), and to OpenStreetMap when Google has
+   no answer. Never a name or a phone.
    Every result is cached on the phone, and a parking spot saved by GPS always wins over the address. */
 var GEOKEY='gazgal-geo-v2', geo={}, lastGeoCall=0;   /* v1 kept unchecked answers — dropped */
 try{ localStorage.removeItem('gazgal-geo-v1'); }catch(e){}
@@ -1258,7 +1260,7 @@ async function hoodAt(p){
 }
 var hoodBusy=false;
 async function fillHoods(){ if(hoodBusy) return; hoodBusy=true; var n=0;
-  try{ var ps=state.stops.filter(function(s){ return s.pt && s.hood===undefined; });
+  try{ var ps=state.stops.filter(function(s){ return s.pt && s.hood===undefined && !s.gs; });
     for(var i=0;i<ps.length;i++){ ps[i].hood=await hoodAt(ps[i].pt); if(ps[i].hood) n++; }
     if(ps.length){ save(); if(n && !document.querySelector('.scrim')) render(); sendLiveSoon(); }
   }catch(e){} hoodBusy=false; }
@@ -1400,9 +1402,9 @@ function streetOf(s){ var st=String(s.street||'').replace(/\([^)]*\)/g,' ').repl
 /* "חזל" → "חז״ל", "רמבם" → "רמב״ם": the journal drops the gershayim, the map keeps them */
 function gershOf(st){ if(/["'׳״]/.test(st)) return ''; var w=st.split(' '), any=false;
   w=w.map(function(x){ if(x.length>=3 && x.length<=4 && !/[0-9]/.test(x)){ any=true; return x.slice(0,-1)+'"'+x.slice(-1); } return x; }); return any ? w.join(' ') : ''; }
-async function addrAt(st, house, city, town){
+async function addrAt(st, house, city, town, sure){   /* sure: the state's own spelling, no guessing of gershayim */
   var key='a:'+st+'|'+house+'|'+city, v=geo[key]; if(v && !v.miss) return v; if(v && v.miss && Date.now()-v.miss<7*864e5) return null;
-  var tries=[st, cleanStreet(st), gershOf(st), gershOf(cleanStreet(st))].filter(function(x,i,a){ return x && a.indexOf(x)===i; }), res=null;
+  var tries=[st, cleanStreet(st)].concat(sure ? [] : [gershOf(st), gershOf(cleanStreet(st))]).filter(function(x,i,a){ return x && a.indexOf(x)===i; }), res=null;
   try{
     for(var i=0;i<tries.length && !res;i++){
       var L=await geoJson('https://nominatim.openstreetmap.org/search?format=json&limit=5&addressdetails=1&countrycodes=il&accept-language=he'+SOUTH+'&q='+encodeURIComponent((tries[i]+' '+(house&&house!=='0'?house:'')).trim()+', '+city));
@@ -1416,20 +1418,60 @@ async function addrAt(st, house, city, town){
   }catch(e){ return null; }   /* no signal / the service busy: not remembered, tried again next time */
   geo[key]=res || {miss:Date.now()}; saveGeo(); return res;
 }
+/* ================= 📍 the address from Google (#730, נדיר 23/12: "תחבר לגוגל") =================
+   The free map knows streets, not houses: of 1,406 stops only 11% were placed exactly. Now the whole day goes in one request to
+   our own server, which asks Google and checks each answer (the same town, the same street). Only the address goes — no name,
+   no phone, no customer number. A place a driver marked still wins, and is not asked about.
+   Google's terms: a point is kept 30 days at most and is not drawn on another company's map — such a stop carries gs: its point
+   is not stored with the closed day, and the satellite picture (Esri's) opens by the free map.
+   No signal, not connected, or an address Google does not know: the free map, as before. */
+var G_DAYS=29, gOff={geo:0, route:0}, G_OFF=6e5;
+function gKey(s){ return 'g:'+[s.street, s.house, s.city].map(function(x){ return gNrm(x||''); }).join('|'); }
+function gFresh(v){ return !!v && Date.now()-(v.at||0)<(v.how?G_DAYS:7)*864e5; }
+function gHas(s){ var v=geo[gKey(s)]; return gFresh(v) ? v : null; }
+(function(){ var n=0; Object.keys(geo).forEach(function(k){ var p=k.slice(0,2); if((p==='g:' && !gFresh(geo[k])) || (p==='n:' && Date.now()-(geo[k].at||0)>60*864e5)){ delete geo[k]; n++; } }); if(n) saveGeo(); })();
+async function gPost(path, body, ms){ var ctl=window.AbortController ? new AbortController() : null, t=setTimeout(function(){ try{ if(ctl) ctl.abort(); }catch(e){} }, ms);
+  try{ var r=await botFetch(path, Object.assign({method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify(body)}, ctl?{signal:ctl.signal}:{}));
+    return r.ok ? await r.json() : r.status===404 ? {off:true} : null; }catch(e){ return null; }finally{ clearTimeout(t); } }
+function gReady(k){ return !!BOT_API && typeof bot!=='undefined' && !!bot && bot.status==='active' && Date.now()-gOff[k]>G_OFF; }
+async function askGoogle(ss){
+  var want={}; ss.forEach(function(s){ if(s.city && (streetOf(s) || +String(s.house||'').replace(/\D/g,'')) && !ptOf(s) && !gHas(s)) want[gKey(s)]=s; });
+  var ks=Object.keys(want);
+  for(var i=0;i<ks.length && gReady('geo');i+=80){
+    var j=await gPost('/api/geo', {items:ks.slice(i,i+80).map(function(k){ var s=want[k]; return {k:k, street:s.street||'', house:s.house||'', city:s.city}; })}, 30000);
+    if(!j) return;
+    (j.items||[]).forEach(function(x){ if(want[x.k]) geo[x.k]={p:x.p||null, how:x.how||'', hood:x.hood||'', id:x.id||'', by:x.by||'', at:x.at||Date.now()}; });
+    Object.keys(j.names||{}).forEach(function(k){ if(want[k]) geo[nKey(want[k])]={st:j.names[k].st, nw:j.names[k].nw||0, at:Date.now()}; }); saveGeo();
+    if((j.off || j.cap) && !j.names) gOff.geo=Date.now();   /* without Google the names still come */
+  } }
+/* the street by the state's list (data.gov.il, on our server): Bashan keeps old names ("הנשיא" in דימונה is "שדרות אריאל שרון" today) and
+   misspells. {st: how to ask a map and Waze, nw: 1 = renamed, the driver looks for it on the sign}. Not Google's: kept 60 days */
+function nKey(s){ return 'n:'+gNrm(s.street||'')+'|'+gNrm(s.city||''); }
+function gName(s){ var v=s.street ? geo[nKey(s)] : null; return v && v.st ? v : null; }
+/* the street for Waze: the name by which the place was found; a renamed street — its new name; otherwise as the journal writes it */
+function navSt(s){ var n=gName(s); return s.nm && s.ak===gKey(s) ? s.nm : n && n.nw ? n.st : s.street||''; }
+function signHtml(s){ var n=gName(s); return n && n.nw ? '<div class="muted" style="font-size:14px">🪧 שם הרחוב היום: <b>'+esc(n.st)+'</b></div>' : ''; }
+/* where a stop was found, kept on the stop — with the address it was found by (ak): the office may correct the address of a hot order
+   later, and then the old point must not lead anyone */
+function setAt(s, L){ s.geoHow=L.how; s.pt=L.p||null; s.ak=gKey(s); if(L.nm) s.nm=L.nm; else delete s.nm;
+  if(L.gs){ s.gs=1; s.gid=L.gid; s.hood=L.hood; } else { if(s.gs) delete s.hood; delete s.gs; delete s.gid; } }
 async function locate(s){
   var pt=ptOf(s); if(pt) return {p:[pt.lat,pt.lon], how:'חנייה שמורה'};
-  var city=s.city||'', st=streetOf(s), town=city ? await townAt(city) : null;
-  if(st){ var a=await addrAt(st, s.house||'', city, town); if(a) return a; }
-  if(st && s.house && s.house!=='0'){ var a2=await addrAt(st, '', city, town); if(a2) return {p:a2.p, how:'רחוב'}; }   /* "סמילו 39" not known — "סמילו" is */
-  if(st){ var fz=await fuzzyStreet(st, s.house||'', city); if(fz && (!town || dist(town,fz.p)<=TOWN_KM)) return fz; }
+  var g=gHas(s), nm=gName(s); if(g && g.how) return {p:g.p, how:g.how, gs:1, gid:g.id, hood:g.hood, nm:g.by||''};
+  var city=s.city||'', st=streetOf(s), town=city ? await townAt(city) : null, L=st ? [st].concat(nm ? [nm.st] : []) : [], i;   /* as the journal writes it, then by its name of today */
+  for(i=0;i<L.length;i++){ var by=i ? L[i] : '';
+    var a=await addrAt(L[i], s.house||'', city, town, i); if(a) return {p:a.p, how:a.how, nm:by};
+    if(s.house && s.house!=='0'){ var a2=await addrAt(L[i], '', city, town, i); if(a2) return {p:a2.p, how:'רחוב', nm:by}; }   /* "סמילו 39" not known — "סמילו" is */
+  }
+  for(i=0;i<L.length;i++){ var fz=await fuzzyStreet(L[i], s.house||'', city); if(fz && (!town || dist(town,fz.p)<=TOWN_KM)) return {p:fz.p, how:fz.how, nm:i ? L[i] : ''}; }
   if(town) return {p:town, how:'יישוב'};
   return {p:null, how:'לא נמצא'};
 }
 /* where a stop is for the order: a parking marked since the last look wins; otherwise the map's answer, kept on the stop
    with HOW it was found — a stop known only by its town must not be ordered as an exact one (#117) */
 async function placeOf(s){ var pt=ptOf(s);
-  if(pt){ s.pt=[pt.lat,pt.lon]; s.geoHow='חנייה שמורה'; return s.pt; }
-  if(s.pt===undefined || !s.geoHow || s.geoHow==='חנייה שמורה'){ var L=await locate(s); s.geoHow=L.how; s.pt=L.p||null; }
+  if(pt){ setAt(s, {p:[pt.lat,pt.lon], how:'חנייה שמורה'}); return s.pt; }
+  if(s.pt===undefined || !s.geoHow || s.geoHow==='חנייה שמורה' || (s.ak && s.ak!==gKey(s))) setAt(s, await locate(s));
   return s.pt; }
 function dist(a,b){
   var rad=Math.PI/180, dLa=(b[0]-a[0])*rad, dLo=(b[1]-a[1])*rad;
@@ -1487,17 +1529,34 @@ function spots(firm){ var nodes=[];
     if(!n) nodes.push({p:x.p, r:GEO_RANK[x.s.geoHow]||0, m:[x]});
     else { n.m.push(x); if((GEO_RANK[x.s.geoHow]||0)>n.r){ n.p=x.p; n.r=GEO_RANK[x.s.geoHow]||0; } } });
   return nodes; }
+/* #730: the order by Google — its roads and driving times, home at the end. "🌅 בבוקר" first, as before, and the rest from the last
+   of them. null = no signal / not connected / an answer that does not hold every stop once: the phone orders by itself, as before */
+async function googleOrder(start, nodes, am){
+  if(nodes.length<2 || !gReady('route')) return null;
+  var svc=liveSvc(), rest=nodes.map(function(n,i){ return i; }).filter(function(i){ return am.indexOf(i)<0; });
+  async function leg(from, idx, home){ if(!idx.length) return {path:[], min:0};
+    var j=await gPost('/api/route', {start:from, end:home?HOME:null, stops:idx.map(function(i){ return {p:nodes[i].p, town:townKey(nodes[i].m[0].s), dur:svc*nodes[i].m.length}; })}, 25000);
+    if(j && (j.off || j.cap)) gOff.route=Date.now();
+    if(!j || !Array.isArray(j.order) || j.order.length!==idx.length || j.order.slice().sort(function(a,b){ return a-b; }).some(function(o,k){ return o!==k; })) return null;
+    return {path:j.order.map(function(o){ return idx[o]; }), min:j.min||0}; }
+  var a=await leg(start, am, !rest.length); if(!a) return null;
+  var b=await leg(a.path.length ? nodes[a.path[a.path.length-1]].p : start, rest, true); if(!b) return null;
+  return {path:a.path.concat(b.path), min:a.min+b.min}; }
 /* the whole order: "🌅 בבוקר" customers first (before 11:00), then the rest, and home */
 async function orderStops(start, located){
   var known={}; located.forEach(function(x){ if(x.s.geoHow!=='יישוב') known[townKey(x.s)]=1; });
   var amOn=amActive(), vague=located.filter(function(x){ return x.s.geoHow==='יישוב' && known[townKey(x.s)] && !(amOn && isAm(x.s)); }),
       nodes=spots(located.filter(function(x){ return vague.indexOf(x)<0; }));
-  var pts=[start, HOME].concat(nodes.map(function(n){ return n.p; })), D=await roadMatrix(pts), road=!!D;
-  if(!D) D=pts.map(function(p){ return pts.map(function(q){ return airSec(p,q); }); });
-  var town=['',''].concat(nodes.map(function(n){ return townKey(n.m[0].s); })), idx=nodes.map(function(n,i){ return i+2; });
-  var am=amOn ? idx.filter(function(i){ return nodes[i-2].m.some(function(x){ return isAm(x.s); }); }) : [], rest=idx.filter(function(i){ return am.indexOf(i)<0; });
-  var p1=am.length ? tour(D, 0, am, null, town) : [], p2=tour(D, p1.length?p1[p1.length-1]:0, rest, 1, town), path=p1.concat(p2);
-  var sec=0, c=0; path.forEach(function(i){ sec+=D[c][i]; c=i; }); sec+=D[c][1];
+  var idx=nodes.map(function(n,i){ return i+2; }), am=amOn ? idx.filter(function(i){ return nodes[i-2].m.some(function(x){ return isAm(x.s); }); }) : [], rest=idx.filter(function(i){ return am.indexOf(i)<0; });
+  var g=await googleOrder(start, nodes, am.map(function(i){ return i-2; })), path, sec=0, road;
+  if(g){ path=g.path.map(function(i){ return i+2; }); sec=g.min*60; road='google'; }
+  else {
+    var pts=[start, HOME].concat(nodes.map(function(n){ return n.p; })), D=await roadMatrix(pts); road=!!D;
+    if(!D) D=pts.map(function(p){ return pts.map(function(q){ return airSec(p,q); }); });
+    var town=['',''].concat(nodes.map(function(n){ return townKey(n.m[0].s); }));
+    var p1=am.length ? tour(D, 0, am, null, town) : [], p2=tour(D, p1.length?p1[p1.length-1]:0, rest, 1, town), c=0;
+    path=p1.concat(p2); path.forEach(function(i){ sec+=D[c][i]; c=i; }); sec+=D[c][1];
+  }
   var out=[]; path.forEach(function(i){ out=out.concat(nodes[i-2].m); });
   /* the vague ones: after the last known stop of their town, one street together */
   vague.sort(function(a,b){ return streetKey(a.s)<streetKey(b.s) ? -1 : streetKey(a.s)>streetKey(b.s) ? 1 : 0; }).forEach(function(x){
@@ -1529,7 +1588,12 @@ async function mapPick(c){
   var close=function(){ try{ box.remove(); }catch(e){} };
   box.querySelector('#mpX').onclick=close;
   try{ await loadLeaflet(); }catch(e){ close(); toast('אין חיבור למפה — נסה שוב כשיש קליטה'); return; }
-  var ex=ptOf(c), start=ex?[ex.lat,ex.lon]:c.pt||START_FALLBACK.ofakim, z=ex||/כתובת|חנייה/.test(c.geoHow||'')?18:/רחוב/.test(c.geoHow||'')?17:15;
+  var ex=ptOf(c), how=ex?'חנייה':c.geoHow||'', start=ex?[ex.lat,ex.lon]:c.pt;
+  if(!ex && c.gs){ start=null; try{ var me=await Promise.race([livePos(), sleep(4000)]);
+      if(me && c.pt && !(me.acc>300) && dist([me.lat,me.lon], c.pt)<2){ start=[me.lat,me.lon]; how='חנייה'; } }catch(e){} }   /* he stands near the customer: the map opens on him */
+  if(!ex && c.gs && !start){ try{ var tw=await townAt(c.city||''), st0=streetOf(c), a0=st0 ? await addrAt(st0, '', c.city, tw) : null; start=a0 ? a0.p : tw; how=a0 ? 'רחוב' : 'יישוב'; }catch(e){} }   /* a Google point is not shown on Esri's picture (its terms): the free map's street or town */
+  if(!box.isConnected) return;   /* closed meanwhile */
+  start=start||START_FALLBACK.ofakim; var z=/כתובת|חנייה/.test(how)?18:/רחוב/.test(how)?17:15;
   var map=L.map('mpMap',{zoomControl:true, attributionControl:true}).setView(start, z), layer='sat';
   var tl=L.tileLayer(TILES.sat[0],{maxZoom:19, attribution:TILES.sat[1]}).addTo(map);
   box.querySelector('#mpLayer').onclick=function(){ layer=layer==='sat'?'map':'sat'; map.removeLayer(tl); tl=L.tileLayer(TILES[layer][0],{maxZoom:19, attribution:TILES[layer][1]}).addTo(map); this.textContent=layer==='sat'?'מפה':'לוויין'; };
@@ -1560,7 +1624,7 @@ function savePlace(c, ll, acc, mode, nm, oldNm, src){
     p=P.filter(function(x){ return (x.name||'')===name; })[0]; if(!p){ p={name:name}; P.push(p); } }
   p.lat=Math.round(ll[0]*1e6)/1e6; p.lon=Math.round(ll[1]*1e6)/1e6; p.acc=acc; p.t=now; delete p.auto; if(src) p.src=src; else delete p.src;
   if(!c.point) m.def={name:p.name||'', t:now};
-  c.pt=[p.lat, p.lon]; c.geoHow='חנייה שמורה'; delete c.hood;
+  delete c.hood; setAt(c, {p:[p.lat, p.lon], how:'חנייה שמורה'});
   touchPlace(c.cust); save(); if(!/^hot-/.test(c.cust)) setTimeout(function(){ syncPlaces(); }, 0);
   return p; }
 function geoSaved(c, p, how){ var gm=document.getElementById('gpsMsg'); if(!gm) return;
@@ -1611,12 +1675,13 @@ async function autoRoute(fromHere){
   prog(0);
   try{
     var start=await startPoint(fromHere);
-    for(var i=0;i<ps.length;i++){ prog(i+1); var L=await locate(ps[i]); ps[i].geoHow=L.how; ps[i].pt=L.p||null; if(L.p) located.push({s:ps[i], p:L.p}); else missing.push(ps[i]); }
+    await askGoogle(ps);
+    for(var i=0;i<ps.length;i++){ prog(i+1); var L=await locate(ps[i]); setAt(ps[i], L); if(L.p) located.push({s:ps[i], p:L.p}); else missing.push(ps[i]); }
     app.innerHTML=topbar()+'<main><div class="loading"><div class="spin"></div>מחשב את הדרך הקצרה בכבישים…</div></main>';
     var r=await orderStops(start, located);
     state.stops=done().concat(r.path.map(function(x){ return x.s; }), missing, rest0);
     goRoute(); state.view='route'; save(); render(); window.scrollTo(0,0); wake(); fillHoods();
-    toast((r.road?'סודר לפי הכבישים':'סודר בקו אווירי (אין חיבור למפת הכבישים)')+' · כ־'+hmText(r.min)+' נהיגה כולל החזרה לאופקים'+(r.am?' · 🌅 '+r.am+' של בוקר קודם':'')+(missing.length?' · '+missing.length+' לא נמצאו, הם בסוף':''));
+    toast((r.road==='google'?'סודר לפי גוגל':r.road?'סודר לפי הכבישים':'סודר בקו אווירי (אין חיבור למפת הכבישים)')+' · כ־'+hmText(r.min)+' נהיגה כולל החזרה לאופקים'+(r.am?' · 🌅 '+r.am+' של בוקר קודם':'')+(missing.length?' · '+missing.length+' לא נמצאו, הם בסוף':''));
   }catch(e){
     startRoute(false);
     toast('אין גישה למפה — סודר לפי יישוב. אפשר לסדר ידנית עם ✋.');
@@ -1626,7 +1691,8 @@ async function autoRoute(fromHere){
 /* a hot order goes where it adds the least driving to what is left of the route */
 /* where a new stop fits best in the route — computed only, the route is not touched until putAt() */
 async function spotFor(s){
-  var ps=routePending().filter(function(x){ return x!==s; }), L=await locate(s); s.geoHow=L.how; s.pt=L.p||null; delete s.hood; setTimeout(fillHoods, 0);
+  var ps=routePending().filter(function(x){ return x!==s; }); await askGoogle([s].concat(ps.filter(function(x){ return x.pt===undefined || (x.ak && x.ak!==gKey(x)); })));
+  var L=await locate(s); delete s.hood; setAt(s, L); setTimeout(fillHoods, 0);
   if(!L.p) return {none:'map'};
   for(var i=0;i<ps.length;i++) await placeOf(ps[i]);
   var origin=null; try{ var pos=await here(); origin=[pos.coords.latitude,pos.coords.longitude]; }catch(e){}
@@ -2288,9 +2354,9 @@ function listTag(s){
 }
 function custNo(s){ return s.cust && !/^hot-/.test(s.cust) ? s.cust : ''; }
 function actsHtml(c){
-  var pt=ptOf(c), cts=contacts(c), mob=mobileOf(cts);   /* the card and the sheet: one rule */
+  var pt=ptOf(c), at=pt ? [pt.lat,pt.lon] : c.geoHow==='כתובת' && c.pt && c.ak===gKey(c) ? c.pt : null, cts=contacts(c), mob=mobileOf(cts);   /* the card and the sheet: one rule */
   return '<div class="acts">'+
-    '<a class="act waze" data-go="'+esc(c.id)+'" href="'+(pt ? 'https://waze.com/ul?ll='+pt.lat+','+pt.lon+'&navigate=yes' : 'https://waze.com/ul?q='+encodeURIComponent(navQ(c))+'&navigate=yes')+'" target="_blank" rel="noopener"><b>🧭</b>Waze'+(pt?' · '+esc(pt.name||'חנייה'):'')+'</a>'+
+    '<a class="act waze" data-go="'+esc(c.id)+'" href="'+(at ? 'https://waze.com/ul?ll='+at[0]+','+at[1]+'&navigate=yes' : 'https://waze.com/ul?q='+encodeURIComponent(navQ(c))+'&navigate=yes')+'" target="_blank" rel="noopener"><b>🧭</b>Waze'+(pt?' · '+esc(pt.name||'חנייה'):'')+'</a>'+
     '<button class="act" type="button" data-sheet="call" data-preset="'+esc(c.id)+'"><b>📞</b>חיוג</button>'+
     (mob?'<button class="act" type="button" data-sheet="eta" data-preset="'+esc(c.id)+'"><b>💬</b>בדרך אליך</button>':'<span class="act muted"><b>💬</b>אין נייד</span>')+
   '</div>';
@@ -2401,7 +2467,7 @@ function viewMorning(){
   '</div></section>'+
   '<button class="btn btn-accent" id="goAuto" type="button">🧭 סדר הליכה אוטומטי</button>'+
   '<div class="grid2"><button class="btn btn-ghost btn-sm" id="goManual" type="button">✋ אני אסדר</button><button class="btn btn-ghost btn-sm" id="goRoute" type="button">לפי יישוב</button></div>'+
-  '<p class="hint center">הסידור האוטומטי שולח למפה (OpenStreetMap) רק כתובות — בלי שמות וטלפונים.</p>'+
+  '<p class="hint center">הסידור האוטומטי שולח לגוגל ולמפה רק כתובות — בלי שמות וטלפונים.</p>'+
   (state.stops.length?'<button class="btn btn-ghost btn-sm" type="button" data-sheet="task">🛠 הוסף מטלה (לא גז)</button>':'')+
   '<button class="btn btn-ghost btn-sm" type="button" data-view="history">📚 דוחות קודמים</button>'+
   '</main>';
@@ -2425,7 +2491,7 @@ function viewRoute(){
       '<span class="eyebrow">העצירה הבאה · '+(d.length+1)+' מתוך '+state.stops.length+(c.hot?' · הזמנה חמה':'')+(c.id && !c.hot?' · הזמנה '+esc(c.id):'')+'</span>'+
       '<div class="name">'+esc(c.name)+(c.point?' <span class="tag t-info">📍 '+esc(c.point)+'</span>':'')+'</div>'+
       (custNo(c)||c.fromJournal ? '<div class="custline num">'+(custNo(c)?'צרכן <b>'+esc(custNo(c))+'</b>'+bcBtn(c)+custWarn(c):'')+(c.fromJournal?' · <span class="tag t-warn">מיומן '+esc(c.fromJournal)+'</span>':'')+'</div>' : '')+
-      '<div class="addr">'+esc(addr(c))+'<span class="city">'+esc(c.city)+(c.cityGuess?' ?':'')+(c.hood?' · '+esc(c.hood):'')+'</span></div>'+
+      '<div class="addr">'+esc(addr(c))+'<span class="city">'+esc(c.city)+(c.cityGuess?' ?':'')+(c.hood?' · '+esc(c.hood):'')+'</span></div>'+signHtml(c)+
       debtHtml(c)+badge(c)+pills(c)+
       (c.note?'<div class="note">📝 '+esc(c.note)+'</div>':'')+
       ((cpk||mp||cpt)?'<div class="mem"><b>📍 מהפעם הקודמת</b>'+(cpt?'<span>מיקום חנייה שמור'+(cpt.name?' ('+esc(cpt.name)+')':'')+' — Waze ינווט אליו</span>':'')+(cpk?'<span>'+esc(cpk)+'</span>':'')+(mp?'<img src="'+mp+'" alt="עמדת הבלונים של הלקוח">':'')+'</div>':'')+
@@ -3034,7 +3100,7 @@ async function closeDay(){
   var mem=state.memory, start=state.start;
   if(state.source==='pdf'){
     var R=report(), id=isoOf(dayOf())+'-'+state.journal;
-    var snap=JSON.parse(JSON.stringify(state)); delete snap.memory; snap.prevEve=R.prev||null; snap.closedAt=new Date().toISOString();
+    var snap=JSON.parse(JSON.stringify(state)); delete snap.memory; (snap.stops||[]).forEach(function(x){ if(x.gs) delete x.pt; }); snap.prevEve=R.prev||null; snap.closedAt=new Date().toISOString();
     var ph={}; Object.keys(photos).forEach(function(k){ ph[k]=photos[k]; });
     var summ={id:id, iso:isoOf(dayOf()), date:dayOf(), journals:journalNos(), driver:state.driver, del:R.del.length, n:state.stops.length, cash:R.t.cash, cheque:R.t.cheque, closedAt:snap.closedAt};
     await idbPut('days', id, {id:id, date:dayOf(), journals:summ.journals, day:snap, photos:ph});
@@ -3264,7 +3330,7 @@ function openSheet(kind,preset){
   if(kind==='peek'){
     var pk=c, pkp=parkOf(pk);
     html='<h2>'+esc(pk.name)+(pk.point?' · 📍 '+esc(pk.point):'')+'</h2>'+
-      '<div class="addr">'+esc(addr(pk))+'<span class="city">'+esc(pk.city)+'</span></div>'+
+      '<div class="addr">'+esc(addr(pk))+'<span class="city">'+esc(pk.city)+'</span></div>'+signHtml(pk)+
       (custNo(pk)?'<div class="custline num" style="margin:0">צרכן <b>'+esc(custNo(pk))+'</b>'+bcBtn(pk)+custWarn(pk)+(pk.id && !pk.hot?' · הזמנה '+esc(pk.id):'')+'</div>':'')+
       badge(pk)+pills(pk)+(pk.note?'<div class="note">📝 '+esc(pk.note)+'</div>':'')+(pkp?'<div class="mem"><b>📍 חנייה</b><span>'+esc(pkp)+'</span></div>':'')+
       actsHtml(pk)+(pk.kind==='task'?'':splitBtn(pk))+taskBtn(pk)+handBtn(pk)+amBtn(pk)+
@@ -3510,7 +3576,7 @@ function showErr(id,msg){ var e=document.getElementById(id); e.hidden=false; e.t
    and amounts are today's), and only the driver's own input is laid back on top. Photos are not kept — taken again.
    A stop that was closed or changed meanwhile (the office cancelled, another phone, a re-order) is NOT restored, and the
    confirm functions check again before writing — so an interrupted sheet can never write onto a non-pending stop. */
-var APP_VER='3.52', RESUME_LS='gazgal-ui-resume', RESUME_KINDS=['deliver','fail','hot','task','mktask','count','facility','safety','split','fuel','fault','pastecounts','close','order'];
+var APP_VER='3.53', RESUME_LS='gazgal-ui-resume', RESUME_KINDS=['deliver','fail','hot','task','mktask','count','facility','safety','split','fuel','fault','pastecounts','close','order'];
 var STOP_KINDS=['deliver','fail','safety','split'];   /* these write to one stop — restored only while it is still pending */
 var sheetKind='', sheetPreset='', sheetStop='', resumeT=null, sheetDirty=false;
 /* #220 (problems 5, 6): a sheet with something typed in it asks before it is thrown — a tap outside or Android's back; "ביטול"
@@ -3694,7 +3760,7 @@ function applySplit(){
   s.items.forEach(function(i){ var m=draft.mv[i.code]||0; if(m){ part.push({code:i.code, desc:i.desc, price:i.price, qty:m}); i.qty-=m; } });
   s.items=s.items.filter(function(i){ return i.qty>0; });
   var n=JSON.parse(JSON.stringify(s)); n.id=s.id+'-2'; n.orderNo=s.orderNo||(s.hot?'':s.id); n.splitOf=s.id; n.items=part; n.point=n2; n.status='pending'; n.result=null;
-  delete n.pt; delete n.geoHow;
+  delete n.pt; delete n.geoHow; delete n.gs; delete n.gid; delete n.ak;
   n.discGross = g0 ? Math.round((s.discGross||0)*gross(part,false)/g0*100)/100 : 0; s.discGross=Math.round(((s.discGross||0)-n.discGross)*100)/100;
   if(!s.orderNo && !s.hot) s.orderNo=s.id;
   s.point=n1;
