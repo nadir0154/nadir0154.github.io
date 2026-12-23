@@ -8,6 +8,11 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png" type="image/png">
 <link rel="apple-touch-icon" href="icon-192.png">
+<!-- 📱 an icon on the iPhone's home screen that opens this app alone, without Safari around it (#421, נדיר 22/12) -->
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="סבב גזגל">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
 <title>סבב נהג גזגל</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -451,25 +456,38 @@ function learnListPrices(stops, jno){ var said=[], kept={}, no=+jno||0;
   return said; }
 
 /* ---------- phone storage for photos and closed days (IndexedDB; localStorage is too small for images) ---------- */
+/* 📱 #421 (נדיר 22/12: the driver's app on an iPhone too): a phone may drop the database's connection while the app is behind another one —
+   opened again, and the same step once more. A read that failed is an error, never "nothing there": what is written next would erase what the
+   phone holds */
 var dbp=null;
 function idb(){
   if(!dbp) dbp=new Promise(function(res,rej){
     try{ var r=indexedDB.open('gazgal-driver',1);
       r.onupgradeneeded=function(){ var d=r.result; if(!d.objectStoreNames.contains('kv')) d.createObjectStore('kv'); if(!d.objectStoreNames.contains('days')) d.createObjectStore('days'); };
-      r.onsuccess=function(){ res(r.result); }; r.onerror=function(){ rej(r.error); };
-    }catch(e){ rej(e); } });
+      r.onsuccess=function(){ var d=r.result; d.onclose=function(){ dbp=null; }; res(d); }; r.onerror=function(){ dbp=null; rej(r.error); };
+    }catch(e){ dbp=null; rej(e); } });
   return dbp;
 }
-function idbDo(store,mode,fn){ return idb().then(function(d){ return new Promise(function(res,rej){ var tx=d.transaction(store,mode), st=tx.objectStore(store), out=fn(st);
-  tx.oncomplete=function(){ res(out && 'result' in out ? out.result : undefined); }; tx.onerror=function(){ rej(tx.error); }; }); }); }
+function idbTx(store,mode,fn){ return idb().then(function(d){ return new Promise(function(res,rej){ var tx=d.transaction(store,mode), out=fn(tx.objectStore(store));
+  tx.oncomplete=function(){ res(out && 'result' in out ? out.result : out && out.v); }; tx.onerror=tx.onabort=function(){ rej(tx.error||new Error('db')); }; }); }); }
+function idbDo(store,mode,fn){ return idbTx(store,mode,fn).catch(function(e){ if(e && /DataClone|Quota/.test(e.name||'')) throw e; dbp=null; return idbTx(store,mode,fn); }); }
 function idbPut(store,key,val){ return idbDo(store,'readwrite',function(st){ st.put(val,key); }); }
 function idbGet(store,key){ return idbDo(store,'readonly',function(st){ return st.get(key); }); }
 function idbDel(store,key){ return idbDo(store,'readwrite',function(st){ st.delete(key); }); }
 function idbKeys(store){ return idbDo(store,'readonly',function(st){ return st.getAllKeys(); }); }
-function savePhotos(){ idbPut('kv','photos',photos).catch(function(){}); idbPut('kv','memPhotos',memPhotos).catch(function(){}); }
+/* read, change and write in one step. Two reports one after the other (km, then fuel) used to erase each other: the list was read, the first was
+   on its way to the office, and then the old list was written back without the second */
+function idbEdit(store,key,fn){ return idbDo(store,'readwrite',function(st){ var out={v:undefined}, g=st.get(key); g.onsuccess=function(){ out.v=fn(g.result); st.put(out.v,key); }; return out; }); }
+var photosRead=false, photosSaid=false, photosNew=false;   /* read: what the phone holds is in memory, so writing is safe · new: a new day began, what is stored is yesterday's */
+function savePhotos(){ (photosRead ? Promise.resolve() : loadPhotos()).then(function(){ if(!photosRead) throw new Error('photos'); return Promise.all([idbPut('kv','photos',photos), idbPut('kv','memPhotos',memPhotos)]); })
+  .catch(function(){ if(!photosSaid){ photosSaid=true; toast('⚠ הטלפון לא שומר צילומים כרגע (אין מקום, או גלישה פרטית). לא לסגור את האפליקציה עד סוף היום', 7000); } }); }
+/* one taken before the reading ended stays */
 function loadPhotos(){
-  return Promise.all([idbGet('kv','photos'), idbGet('kv','memPhotos')]).then(function(r){ photos=r[0]||{}; memPhotos=r[1]||{}; }).catch(function(){});
+  return Promise.all([idbGet('kv','photos'), idbGet('kv','memPhotos')]).then(function(r){ if(photosRead) return; photos=Object.assign({}, photosNew ? {} : r[0]||{}, photos); memPhotos=Object.assign({}, r[1]||{}, memPhotos); photosRead=true; }).catch(function(){});
 }
+/* a new day: the day's pictures go, on purpose — and only they. The pictures of the customers' places (memPhotos) are read first: an empty list
+   written before that took their place (ג׳רוויס, #737) */
+function clearPhotos(){ photos={}; photosNew=true; idbPut('kv','photos',{}).catch(function(){}); savePhotos(); }
 
 /* ================= helpers ================= */
 function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g,function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
@@ -827,20 +845,25 @@ function vehicleOf(plate){ return (fleetCache().vehicles||[]).filter(function(v)
 function fleetQueue(kind,plate,data,photo){
   var id='fl-'+Date.now().toString(36)+Math.random().toString(36).slice(2,8);
   data.at=data.at||Date.now(); if(photo) data.photo=true;
-  return idbGet('kv','fleetOut').then(function(q){ q=q||[]; q.push({id:id, kind:kind, plate:plate, data:data, photo:photo||null}); return idbPut('kv','fleetOut',q); })
-    .then(function(){ syncFleet(true); }).catch(function(){});
+  var it={id:id, kind:kind, plate:plate, data:data, photo:photo||null};
+  return idbEdit('kv','fleetOut',function(q){ return (q||[]).filter(function(x){ return x.id!==id; }).concat([it]); }).then(function(){ syncFleet(true); })
+    .catch(function(){ return sendFleet(it).catch(function(){ toast('⚠ הדיווח לא נשמר בטלפון וגם לא נשלח. לשלוח שוב במקום עם קליטה', 6000); }); });   /* the phone keeps nothing: straight to the office */
 }
+async function sendFleet(it){ var r=await botFetch('/api/fleet/log',{method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({id:it.id, kind:it.kind, plate:it.plate, data:it.data})});
+  if(!r.ok) throw Object.assign(new Error('fleet'),{status:r.status});
+  if(it.photo){ var b=await (await fetch(it.photo)).blob(), pr=await botFetch('/api/fleet/photo/'+it.id,{method:'POST', headers:{'content-type':b.type||'image/jpeg'}, body:b}); if(!pr.ok) throw Object.assign(new Error('photo'),{status:pr.status}); } }
 var fleetBusy=false;
 async function syncFleet(sendOnly){
   if(typeof bot==='undefined' || !BOT_API || bot.status!=='active' || fleetBusy) return; fleetBusy=true;
   try{
-    var q=(await idbGet('kv','fleetOut'))||[], left=[];
-    for(var i=0;i<q.length;i++){ var it=q[i];
-      try{ var r=await botFetch('/api/fleet/log',{method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({id:it.id, kind:it.kind, plate:it.plate, data:it.data})});
-        if(!r.ok) throw 0;
-        if(it.photo){ var b=await (await fetch(it.photo)).blob(), pr=await botFetch('/api/fleet/photo/'+it.id,{method:'POST', headers:{'content-type':b.type||'image/jpeg'}, body:b}); if(!pr.ok) throw 0; }
-      }catch(e){ left=q.slice(i); break; } }
-    await idbPut('kv','fleetOut',left); pokeWait();
+    /* one by one, and each leaves the list by its own id: what was added meanwhile is still there, and goes next. What the office refuses (a wrong
+       plate) stays, and does not hold the ones after it */
+    for(var tried={}, more=true; more;){ more=false; var q=(await idbGet('kv','fleetOut'))||[];
+      for(var i=0;i<q.length;i++){ var it=q[i]; if(tried[it.id]) continue; tried[it.id]=1; more=true;
+        try{ await sendFleet(it); }catch(e){ if(e && e.status>=400 && e.status<500 && e.status!==401 && e.status!==403 && e.status!==429) continue; more=false; break; }
+        await idbEdit('kv','fleetOut',(function(id){ return function(l){ return (l||[]).filter(function(x){ return x.id!==id; }); }; })(it.id)); }
+      }
+    pokeWait();
     if(!sendOnly && (!bot.fleetAt || Date.now()-bot.fleetAt>10*60000)){ var g=await botFetch('/api/fleet'); if(g.ok){ lsSet('gazgal-fleet', await g.json()); bot.fleetAt=Date.now(); } }
   }catch(e){}
   fleetBusy=false;
@@ -1121,7 +1144,7 @@ async function applyJournal(res, append, src){
     state=migrate({source:'pdf', journal:jno, date:res.meta.date||'', driver:res.meta.driver||'נהג', check:check,
       journals:[{no:jno, date:res.meta.date||'', driver:res.meta.driver||'', check:check}],
       stops:res.stops, phase:'morning', view:'route', start:state.start||'ofakim', counts:state.counts, memory:state.memory});
-    photos={}; savePhotos();
+    clearPhotos();
     save(); render(); window.scrollTo(0,0);
     toast(said);
     return true;
@@ -2185,7 +2208,13 @@ async function pollRequests(){
     if(changed){ save(); if(!document.querySelector('.scrim')) render(); try{ navigator.vibrate && navigator.vibrate([180,80,180]); }catch(e){} }
   }catch(e){}
 }
-document.addEventListener('visibilitychange',function(){ if(!document.hidden){ pollInbox(); pollOffice(); if(state.phase==='route') sendLive(); } });
+document.addEventListener('visibilitychange',function(){ if(!document.hidden){ pollInbox(); pollOffice(); if(state.phase==='route') sendLive(); sendWaiting(); } });
+/* 📱 back in the app, or back in reception: what waited goes now. On an iPhone everything stops while the app is behind another one, and the
+   next round of the timer may be three minutes away — by then the phone is in his pocket again (#421) */
+var backAt=0;
+function sendWaiting(){ if(!BOT_API || bot.status!=='active' || navigator.onLine===false || Date.now()-backAt<15000) return; backAt=Date.now();
+  if(bot.backupDirty) doBackup(); syncPlaces().then(syncStands).catch(function(){}); flushOutbox(); syncFleet(true); syncTrucks(); syncCountLog(); }
+window.addEventListener('online', function(){ try{ flushDns(); flushSafety(); }catch(e){} sendWaiting(); });
 /* FEEDBACK #64: on a phone that cannot install the app (Android Go) the browser may clear site data when space runs low — ask to keep it */
 try{ if(navigator.storage && navigator.storage.persist) navigator.storage.persisted().then(function(ok){ if(!ok) navigator.storage.persist(); }); }catch(e){}
 async function botAck(status,result){
@@ -2996,34 +3025,40 @@ async function savePdf(){
 }
 /* FEEDBACK #33: the closed day waits here (in the phone) until there is signal, then goes to the office page and
    stays on the server for 90 days — so a broken phone loses nothing. */
-function outbox(){ return idbGet('kv','outbox').then(function(x){ return x||[]; }).catch(function(){ return []; }); }
+function outbox(){ return idbGet('kv','outbox').then(function(x){ return x||[]; }); }   /* a read that failed is not an empty list */
+function outboxDrop(id){ return idbEdit('kv','outbox',function(l){ return (l||[]).filter(function(x){ return x.id!==id; }); }); }
+function outboxAdd(it){ return idbEdit('kv','outbox',function(l){ return (l||[]).filter(function(x){ return x.id!==it.id; }).concat([it]); }); }
 var flushing=false;
 /* every closed day in the phone's archive that never reached the office joins the outbox (the first days were closed
    before the server took reports) — so the office's history is complete */
 async function backfillOutbox(){
   if(!BOT_API || bot.status!=='active' || backfillOutbox.done) return; backfillOutbox.done=true;
-  try{ var idx=await dayIndex(), ob=await outbox(), add=0;
+  try{ var idx=await dayIndex(), ob=await outbox(), add=[];
     for(var i=0;i<idx.length;i++){ var x=idx[i]; if(x.sent || ob.some(function(o){ return o.id===x.id; })) continue;
       var rec=await idbGet('days', x.id); if(!rec) continue; migrateRec(rec);
       var meta=withDay(rec.day, rec.photos||{}, function(){ var R=report(); return {id:x.id, iso:isoOf(dayOf()), date:dayOf(), journals:journalNos(), driver:state.driver, del:R.del.length, n:state.stops.length,
         cash:R.t.cash, cheque:R.t.cheque, nq:R.t.nq, later:R.t.later, unpaid:R.t.unpaid, handover:state.handover, gap:hoGap(R), text:reportText(R)}; });
-      ob.push({id:x.id, meta:meta}); add++; }
-    if(add){ await idbPut('kv','outbox',ob); flushOutbox(); }
+      add.push({id:x.id, meta:meta}); }
+    for(var k=0;k<add.length;k++) await outboxAdd(add[k]); if(add.length) flushOutbox();
   }catch(e){ backfillOutbox.done=false; }
 }
 async function flushOutbox(){
   if(flushing || !BOT_API || bot.status!=='active') return; flushing=true;
   try{
     var ob=await outbox();
-    for(var i=0;i<ob.length;i++){ var it=ob[i], rec=await idbGet('days', it.id); if(!rec){ it.gone=true; continue; }
-      if(!it.pdf){ try{ it.pdf=await pdfBlob(migrateRec(rec)); await idbPut('kv','outbox',ob); }catch(e){} }
-      var fd=new FormData(); fd.append('meta', JSON.stringify(it.meta)); fd.append('snap', JSON.stringify(rec.day)); if(it.pdf) fd.append('pdf', it.pdf, pdfName(rec));
+    for(var i=0;i<ob.length;i++){ var it=ob[i], rec=await idbGet('days', it.id), pdf=it.pdfb ? new Blob([it.pdfb],{type:'application/pdf'}) : it.pdf||null; if(!rec){ await outboxDrop(it.id); continue; }
+      /* the PDF waits as bytes: Safari's private window does not keep a file in the phone's database, and then nothing of the list was kept */
+      if(!pdf){ try{ pdf=await pdfBlob(migrateRec(rec)); var by=await pdf.arrayBuffer(); await idbEdit('kv','outbox',(function(id,by){ return function(l){ return (l||[]).map(function(x){ return x.id===id ? Object.assign({},x,{pdfb:by}) : x; }); }; })(it.id,by)); }catch(e){} }
+      var fd=new FormData(); fd.append('meta', JSON.stringify(it.meta)); fd.append('snap', JSON.stringify(rec.day)); if(pdf) fd.append('pdf', pdf, pdfName(rec));
       var r=await botFetch('/api/report',{method:'POST', body:fd}).catch(function(){ return null; });
-      if(r && r.ok){ it.sent=Date.now(); var idx=await dayIndex(); idx.forEach(function(x){ if(x.id===it.id) x.sent=it.sent; }); await idbPut('kv','dayIndex',idx);
+      if(r && r.ok){ await outboxDrop(it.id); await idbEdit('kv','dayIndex',(function(id,at){ return function(l){ return (l||[]).map(function(x){ return x.id===id ? Object.assign({},x,{sent:at}) : x; }); }; })(it.id,Date.now()));
         if(!document.querySelector('.scrim') && state.view==='history') fillHistory(); toast('☁ הדוח של '+it.meta.date+' הגיע למשרד'); }
+      /* refused by the office, not a lost signal: it stays, he is told once, and the days after it go (ג׳רוויס, #737) */
+      else if(r && r.status>=400 && r.status<500 && r.status!==401 && r.status!==403 && r.status!==429){ if(it.bad) continue;
+        await idbEdit('kv','outbox',(function(id,st){ return function(l){ return (l||[]).map(function(x){ return x.id===id ? Object.assign({},x,{bad:st}) : x; }); }; })(it.id,r.status));
+        toast('⚠ המשרד לא קלט את הדוח של '+it.meta.date+'. אפשר לשלוח אותו ידנית: ״דוחות קודמים״ ← ״📤 שתף PDF״', 8000); }
       else break;   /* no signal — the rest waits too */
     }
-    await idbPut('kv','outbox', ob.filter(function(x){ return !x.sent && !x.gone; }));
   }catch(e){}
   flushing=false; pokeWait();
 }
@@ -3104,20 +3139,17 @@ async function closeDay(){
     var ph={}; Object.keys(photos).forEach(function(k){ ph[k]=photos[k]; });
     var summ={id:id, iso:isoOf(dayOf()), date:dayOf(), journals:journalNos(), driver:state.driver, del:R.del.length, n:state.stops.length, cash:R.t.cash, cheque:R.t.cheque, closedAt:snap.closedAt};
     await idbPut('days', id, {id:id, date:dayOf(), journals:summ.journals, day:snap, photos:ph});
-    var idx=(await dayIndex()).filter(function(x){ return x.id!==id; }); idx.push(summ);
-    var cut=new Date(Date.now()-KEEP_DAYS*864e5).toISOString().slice(0,10), old=idx.filter(function(x){ return x.iso<cut; });
+    var cut=new Date(Date.now()-KEEP_DAYS*864e5).toISOString().slice(0,10), old=[];
+    await idbEdit('kv','dayIndex',function(l){ l=(l||[]).filter(function(x){ return x.id!==id; }).concat([summ]); old=l.filter(function(x){ return x.iso<cut; });
+      return l.filter(function(x){ return x.iso>=cut; }).sort(function(a,b){ return a.id<b.id?1:-1; }); });
     for(var i=0;i<old.length;i++){ await idbDel('days', old[i].id); }
-    idx=idx.filter(function(x){ return x.iso>=cut; }).sort(function(a,b){ return a.id<b.id?1:-1; });
-    await idbPut('kv','dayIndex',idx);
-    var ob=(await outbox()).filter(function(x){ return x.id!==id; });
-    ob.push({id:id, meta:{id:id, iso:summ.iso, date:summ.date, journals:summ.journals, driver:state.driver, del:summ.del, n:summ.n, cash:R.t.cash, cheque:R.t.cheque, nq:R.t.nq,
+    await outboxAdd({id:id, meta:{id:id, iso:summ.iso, date:summ.date, journals:summ.journals, driver:state.driver, del:summ.del, n:summ.n, cash:R.t.cash, cheque:R.t.cheque, nq:R.t.nq,
       later:R.t.later, unpaid:R.t.unpaid, handover:state.handover, gap:hoGap(R), text:reportText(R)}});
-    await idbPut('kv','outbox',ob);
     /* no end-of-day count: the truck still gets a closing — what it should hold by the app — so tomorrow goes on from it */
     if(state.truck && !R.eve && R.exp) truckSave(state.truck, {id:'C'+Date.now(), v:R.exp, moment:'סוף יום (מחושב, בלי ספירה)', time:new Date().toLocaleTimeString('he-IL',{hour:'2-digit',minute:'2-digit'})});
     if(R.eve){ try{ localStorage.setItem('gazgal-last-close', JSON.stringify({date:dayOf(), v:R.eve.v, journal:state.journal, plate:state.truck||''})); }catch(e){} }
   }
-  state=migrate(fresh()); state.memory=mem; state.start=start; photos={}; savePhotos(); save();
+  state=migrate(fresh()); state.memory=mem; state.start=start; clearPhotos(); save();
   try{ localStorage.removeItem(BC_LS); }catch(e){}   /* 👤 the day's Bashan cards go with the day (Q4) */
   sendLive(true); setTimeout(flushOutbox, 1500);
 }
@@ -3140,12 +3172,12 @@ async function restoreArchive(){
   payRows=null;
   var btn=document.getElementById('restoreArchive'); if(btn){ btn.disabled=true; btn.textContent='מוריד…'; }
   try{
-    var j=await (await botFetch('/api/reports')).json(), idx=await dayIndex(), have={}, n=0; idx.forEach(function(x){ have[x.id]=1; });
+    var j=await (await botFetch('/api/reports')).json(), idx=await dayIndex(), have={}, got=[], n=0; idx.forEach(function(x){ have[x.id]=1; });
     for(var i=0;i<(j.reports||[]).length;i++){ var r=j.reports[i]; if(have[r.id]) continue;
       var sr=await botFetch('/api/report/'+encodeURIComponent(r.id)+'/snap'); if(!sr.ok) continue; var day=await sr.json();
       await idbPut('days', r.id, {id:r.id, date:r.date, journals:r.journals, day:day, photos:{}});
-      idx.push({id:r.id, iso:r.iso, date:r.date, journals:r.journals, driver:r.driver, del:r.del, n:r.n, cash:r.cash, cheque:r.cheque, sent:r.created}); n++; }
-    idx.sort(function(a,b){ return a.id<b.id?1:-1; }); await idbPut('kv','dayIndex',idx);
+      got.push({id:r.id, iso:r.iso, date:r.date, journals:r.journals, driver:r.driver, del:r.del, n:r.n, cash:r.cash, cheque:r.cheque, sent:r.created}); n++; }
+    await idbEdit('kv','dayIndex',function(l){ l=l||[]; return l.concat(got.filter(function(g){ return !l.some(function(x){ return x.id===g.id; }); })).sort(function(a,b){ return a.id<b.id?1:-1; }); });
     toast(n ? '☁ שוחזרו '+n+' דוחות (בלי צילומים)' : 'כל הדוחות שבשרת כבר בטלפון'); fillHistory();
   }catch(e){ toast('אין חיבור לשרת — נסה שוב'); if(btn){ btn.disabled=false; btn.textContent='☁ שחזר דוחות מהשרת (טלפון חדש)'; } }
 }
@@ -3566,7 +3598,7 @@ document.addEventListener('click', function(e){ var t=e.target.closest && e.targ
   if(t.dataset.drqk){ t.setAttribute('aria-pressed', t.getAttribute('aria-pressed')==='true' ? 'false' : 'true'); return; }
   if(t.dataset.drqm){ drq.mode=t.dataset.drqm; document.querySelectorAll('[data-drqm]').forEach(function(b){ b.setAttribute('aria-pressed', String(b===t)); }); var ty=document.getElementById('drqTyped'); if(ty){ ty.hidden=drq.mode!=='typed'; if(drq.mode==='typed'){ var i=document.getElementById('drqTo'); if(i) i.focus(); } } } });
 function closeSheet(){ var placed=draft && draft.geoSaved; sheetDirty=false; var dqo=document.getElementById('dqT'); if(dqo) dqo.remove();
-  if(histSheet){ histSheet=false; histPend=true; setTimeout(function(){ if(!histPend) return; histPend=false; histSkip=true; try{ history.back(); }catch(e){ histSkip=false; } }, 0); }   /* the sheet's step goes with it — a moment later, so a sheet opened right after reuses it */   /* #118: a place marked in a sheet closed with "ביטול" — the card's Waze link is redrawn */
+  if(histSheet){ histSheet=false; if(!histDrop('sheet')){ histPend=true; setTimeout(function(){ if(!histPend) return; histPend=false; histBack(1); }, 0); } }   /* the sheet's step goes with it — a moment later, so a sheet opened right after reuses it */   /* #118: a place marked in a sheet closed with "ביטול" — the card's Waze link is redrawn */
   sheetKind=''; sheetPreset=''; sheetStop=''; metricsCur=null; clearResume(); document.getElementById('sheetRoot').innerHTML=''; draft=null; officeIn=null; if(typeof bot!=='undefined') bot.ackId=null;
   if(placed) render(); }
 function showErr(id,msg){ var e=document.getElementById(id); e.hidden=false; e.textContent=msg; if(metricsCur) metricsCur.errs++; }
@@ -3576,7 +3608,7 @@ function showErr(id,msg){ var e=document.getElementById(id); e.hidden=false; e.t
    and amounts are today's), and only the driver's own input is laid back on top. Photos are not kept — taken again.
    A stop that was closed or changed meanwhile (the office cancelled, another phone, a re-order) is NOT restored, and the
    confirm functions check again before writing — so an interrupted sheet can never write onto a non-pending stop. */
-var APP_VER='3.53', RESUME_LS='gazgal-ui-resume', RESUME_KINDS=['deliver','fail','hot','task','mktask','count','facility','safety','split','fuel','fault','pastecounts','close','order'];
+var APP_VER='3.54', RESUME_LS='gazgal-ui-resume', RESUME_KINDS=['deliver','fail','hot','task','mktask','count','facility','safety','split','fuel','fault','pastecounts','close','order'];
 var STOP_KINDS=['deliver','fail','safety','split'];   /* these write to one stop — restored only while it is still pending */
 var sheetKind='', sheetPreset='', sheetStop='', resumeT=null, sheetDirty=false;
 /* #220 (problems 5, 6): a sheet with something typed in it asks before it is thrown — a tap outside or Android's back; "ביטול"
@@ -3588,9 +3620,16 @@ function askDiscard(go, stay){ var old=document.getElementById('dqT'); if(old) o
   document.body.appendChild(d); d.querySelector('[data-dq="0"]').focus();
   d.addEventListener('click', function(e){ e.stopPropagation(); var b=e.target.closest && e.target.closest('[data-dq]'); if(e.target!==d && !b) return; d.remove(); if(b && b.dataset.dq==='1') go(); else if(stay) stay(); }); }
 var histSheet=false, histSkip=false, histView=false, histPend=false;
-function pushHist(k){ try{ history.pushState({gz:k}, ''); }catch(e){} }
+/* a step back of ours is on its way (the browser makes it a moment later, on a slow phone — a long one): a sheet or a screen opened meanwhile gets its step
+   only when that one has arrived. Made at once, it was taken back together with it, and closing the second sheet stepped out of the app altogether: two
+   reports of the truck one after the other, and the app was gone (found 23/12, #421) */
+var histWant=[], histOwe=0, histT=null;
+function pushHist(k){ if(histSkip){ histWant.push(k); return; } try{ history.pushState({gz:k}, ''); }catch(e){} }
+function histDrop(k){ var i=histWant.lastIndexOf(k); if(i>=0) histWant.splice(i,1); return i>=0; }   /* its step was not made yet: nothing to take back */
+function histBack(n){ if(histSkip){ histOwe+=n; return; } histSkip=true; clearTimeout(histT); histT=setTimeout(histCame, 3000); try{ history.go(-n); }catch(e){ histCame(); } }   /* 3 s: a browser that had nowhere to go back to says nothing */
+function histCame(){ clearTimeout(histT); histSkip=false; if(histOwe){ var n=histOwe; histOwe=0; histBack(n); return; } var L=histWant; histWant=[]; L.forEach(pushHist); }
 window.addEventListener('popstate', function(){
-  if(histSkip){ histSkip=false; return; }
+  if(histSkip){ histCame(); return; }
   var dq=document.getElementById('dqT'); if(dq){ dq.remove(); pushHist('sheet'); histSheet=true; return; }   /* back on the question = stay */
   if(sheetKind || document.querySelector('#sheetRoot .scrim')){ histSheet=false;
     if(sheetDirty){ askDiscard(function(){ closeSheet(); }, function(){ pushHist('sheet'); histSheet=true; }); } else closeSheet(); return; }
@@ -3649,9 +3688,9 @@ function pendGuard(){ var c = draft && draft.stop ? byId(draft.stop) : cur();   
 /* UX stage 0, REVIEW.md §9: time, taps and errors per stop — on the phone only (IndexedDB), not in the report, not sent.
    The clock restarts whenever the sheet is opened, taps count only while a sheet is open, at most 400 rows a day. */
 var metricsCur=null;
-function metricsAdd(rec){ var day=dayOf(); idbGet('kv','metrics').then(function(m){ m=m||{}; var a=(m[day]=m[day]||[]);
+function metricsAdd(rec){ var day=dayOf(); idbEdit('kv','metrics',function(m){ m=m||{}; var a=(m[day]=m[day]||[]);
   if(a.length<400) a.push(Object.assign({at:Date.now()}, rec));
-  var days=Object.keys(m).sort(); while(days.length>14) delete m[days.shift()]; return idbPut('kv','metrics',m); }).catch(function(){}); }
+  var days=Object.keys(m).sort(); while(days.length>14) delete m[days.shift()]; return m; }).catch(function(){}); }
 function metricsDone(stopId){ var c=stopId && byId(stopId); if(!metricsCur || metricsCur.stop!==stopId || !c || c.status==='pending') return;
   metricsAdd({stop:stopId, kind:c.status, leftAt:c.leftAt||0, openAt:metricsCur.openAt, doneAt:(c.result&&c.result.at)||Date.now(), taps:metricsCur.taps, errs:metricsCur.errs}); metricsCur=null; }
 document.addEventListener('click',function(){ if(metricsCur && document.querySelector('#sheetRoot .sheet')) metricsCur.taps++; }, true);
@@ -4402,7 +4441,7 @@ document.addEventListener('click',function(ev){
     if(ds.view==='doc' || ds.view==='end') docRec=null;
     closeSheet(); state.view=ds.view; save(); render(); window.scrollTo(0,0);
     if(ds.view!=='route' && !histView){ if(histPend){ histPend=false; try{ history.replaceState({gz:'view'}, ''); }catch(e){} } else pushHist('view'); histView=true; }   /* from a sheet: its step becomes the screen's */
-    else if(ds.view==='route' && histView){ var nb=histPend?2:1; histView=false; histPend=false; histSkip=true; try{ history.go(-nb); }catch(e){ histSkip=false; } }   /* #220: back → "סבב" */
+    else if(ds.view==='route' && histView){ var nb=(histPend?1:0)+(histDrop('view')?0:1); histView=false; histPend=false; if(nb) histBack(nb); }   /* #220: back → "סבב" */
     return; }
   if(ds.openday){
     idbGet('days', ds.openday).then(function(rec){ if(!rec){ toast('הדוח לא נמצא'); return; } rec.day=migrate(rec.day); docRec=rec; state.view='doc'; render(); window.scrollTo(0,0); })
@@ -4483,7 +4522,7 @@ document.addEventListener('click',function(ev){
       if(nj){ state.journal=nj.no; state.date=nj.date||state.date; state.check=nj.check||null; state.stops.forEach(function(x){ if(x.hot && x.journal===rj) x.journal=nj.no; }); }
       else { state=migrate(Object.assign(fresh(state), {start:state.start, day:state.day, facility:state.facility, dayNote:state.dayNote})); } }
     after('יומן '+rj+' הוסר'); return; }
-  if(t.id==='confirmResetDay'){ if(t.disabled || ((document.getElementById('resetWord')||{}).value||'').trim()!=='נקה') return; var kept=state; photos={}; savePhotos();
+  if(t.id==='confirmResetDay'){ if(t.disabled || ((document.getElementById('resetWord')||{}).value||'').trim()!=='נקה') return; var kept=state; clearPhotos();
     state=migrate(Object.assign(fresh(kept), {start:kept.start, day:kept.day, facility:kept.facility, dayNote:kept.dayNote}));
     after('נוקה. אפשר לייבא יומן מחדש.'); return; }
   if(t.id==='loadSample'){ var ks=state; state=migrate(Object.assign(sampleDay(), {phase:'morning', view:'route', start:ks.start, counts:ks.counts, memory:ks.memory})); after('נטען יומן לדוגמה — הנתונים מומצאים'); return; }
