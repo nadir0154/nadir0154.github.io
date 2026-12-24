@@ -165,6 +165,10 @@ textarea.inp{min-height:70px;resize:vertical}
 .chip[aria-pressed="true"]{border-color:var(--ink);background:var(--ink);color:var(--bg)}
 .sum{display:flex;justify-content:space-between;align-items:center;background:var(--surface);border-radius:12px;padding:12px 14px;font-weight:800}
 .sum .big{font-family:var(--display);font-size:26px;font-weight:400}
+.sum .amt{display:flex;align-items:center;gap:6px;font-family:var(--display);font-size:26px;font-weight:400}
+.sum .amt .inp{width:132px;font:inherit;text-align:center;padding:4px 8px}
+.amtwhy{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;font-size:15px}
+.amtwhy:empty{display:none}
 .photo{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .thumb{width:64px;height:64px;object-fit:cover;border-radius:10px}
 .filebtn{position:relative;overflow:hidden;display:inline-flex;align-items:center;justify-content:center;gap:6px;border:2px dashed var(--line);border-radius:11px;min-height:48px;padding:0 14px;font-weight:800;background:var(--surface)}
@@ -198,6 +202,7 @@ td.v,th.v{text-align:end}
 .hero{display:grid;gap:4px}
 .hero h1{font-family:var(--display);font-weight:400;font-size:30px}
 .toast{position:fixed;inset-inline:16px;bottom:calc(140px + env(safe-area-inset-bottom,0px));z-index:50;max-width:488px;margin:0 auto;background:var(--ink);color:var(--bg);border-radius:12px;padding:12px 14px;font-weight:800;text-align:center}
+.toast.up{bottom:auto;top:calc(12px + env(safe-area-inset-top,0px))}
 .done-li{opacity:.82}
 .li-main{background:none;border:0;padding:0;text-align:start;min-width:0;min-height:48px}
 .sm14{font-size:14px} .paper .sm14{font-size:12.5px}   /* #220: on the screen 14px; on the printed page as it was (Jarvis, #223) */
@@ -509,6 +514,8 @@ function totalOf(s,actual){
 }
 function changed(s){ return s.kind!=='task' && s.status==='delivered' && s.items.some(function(i){ return (i.actual||0)!==i.qty; }); }
 function byId(id){ return state.stops.filter(function(x){ return x.id===id; })[0]; }
+/* the number of the order in Bashan: on a stop of the journal it is the stop's own id; on one that came during the day — only what was written for it */
+function ordNo(s){ return String(s.orderNo||(s.hot?'':s.id)||''); }
 function mode(s){
   if(s.kind==='task') return 'task';
   if(s.type==='אשראי') return 'credit';
@@ -556,6 +563,13 @@ function payDetail(s){
   if(p.method==='bank' && photos['bk-'+s.id]) out+=' · 📎 עם צילום אישור';
   return out;
 }
+/* 💰 a sum as it was typed (#776): the same text as in server/src/sumof.js. "1,600" was read as 1.6 in his cash, his cheque and the money he handed over */
+function sumOf(v, minus){
+  if(typeof v==='number') return isFinite(v) && (v>=0 || minus) ? v : NaN;
+  var t=String(v==null?'':v).replace(/ש["״]ח|[\s₪\u200e\u200f]/g,''), neg=!!minus && t.charAt(0)==='-'; if(neg) t=t.slice(1); if(!t) return neg ? NaN : null;
+  if(/^[1-9]\d{0,2}(,\d{3})+(\.\d{0,2})?$/.test(t)) t=t.replace(/,/g,''); else if(/^\d+,\d{1,2}$/.test(t)) t=t.replace(',','.');
+  return /^\d+(\.(\d{0,2}|\d{6,}))?$/.test(t) ? (neg?-1:1)*Math.round(Number(t)*100)/100 : NaN; }   /* six digits and more after the dot: a sum the page itself added up */
+var SUM_ERR='הסכום לא ברור. כותבים למשל 160.50 או 1,600';
 /* FEEDBACK #22: paid more or less than the order's amount. >0 = extra money (old debt / credit), <0 = debt left */
 /* FEEDBACK #30: the money in the app must equal the money handed to the clerk */
 function hoGap(R){ var h=state.handover; if(h.cash==null && h.nq==null) return null;
@@ -571,6 +585,11 @@ function toast(msg,ms){ var r=document.getElementById('toastRoot'); r.innerHTML=
 /* #174: a deletion that can be undone — at once, with "↶ בטל" for 10 seconds (no "press again") */
 function toastUndo(msg, undo){ var r=document.getElementById('toastRoot'); r.innerHTML='<div class="toast" role="status">'+esc(msg)+' <button class="linkish" type="button" id="toastUndo" style="color:inherit;text-decoration:underline;font-weight:800">↶ בטל</button></div>'; clearTimeout(toast.t);
   document.getElementById('toastUndo').onclick=function(){ clearTimeout(toast.t); r.innerHTML=''; undo(); }; toast.t=setTimeout(function(){ r.innerHTML=''; },10000); }
+/* a message never lies on the place where the customer signs. On a small phone it covered it for five seconds after a delivery, and the finger wrote nothing there (seen by the
+   e2e run of #801). It moves to the top of the screen. The observer is for whoever writes the message; the scroll — he brought the place to sign under it */
+function toastUp(){ var t=document.querySelector('#toastRoot .toast'), r=t && t.getBoundingClientRect(); if(!t) return;
+  if([].some.call(document.querySelectorAll('.sigpad'), function(p){ var b=p.getBoundingClientRect(); return b.height>0 && b.top<r.bottom && b.bottom>r.top; })) t.classList.toggle('up'); }
+try{ new MutationObserver(toastUp).observe(document.getElementById('toastRoot'),{childList:true}); document.addEventListener('scroll', toastUp, {capture:true, passive:true}); }catch(e){}
 /* נדיר 21/12: a photo from a new phone's camera (50MP) read whole as a data: string and decoded at full size took the page down
    right after "save" — it came back on the delivery, without the photo. Now: drawn from the file itself (no copy of it as text,
    which was held three times over), the canvas let go at once, the turned photo upright as the phone shows it, a failure said */
@@ -970,11 +989,13 @@ function sosSheet(){
     '<button class="btn btn-ghost btn-sm" type="button" data-close>סגור</button>';
 }
 function confirmFuel(){
-  var g=function(id){ return (document.getElementById(id).value||'').trim(); }, pl=plateOk(g('flPlate')), lit=parseFloat(g('fLit').replace(',','.')), km=parseInt(g('fKm').replace(/\D/g,''),10)||0;
+  var g=function(id){ return (document.getElementById(id).value||'').trim(); }, pl=plateOk(g('flPlate')), lit=sumOf(g('fLit')), km=parseInt(g('fKm').replace(/\D/g,''),10)||0;
   if(pl.length<5){ showErr('fuErr','כתוב את מספר הרישוי.'); return; }
+  if(lit!==lit) lit=Number(g('fLit'));   /* 40.555 liters is a quantity, though not a sum */
   if(!(lit>0 && lit<1500)){ showErr('fuErr','כמה ליטר?'); return; }
   if(!draft.src){ showErr('fuErr','מאיפה תדלקת?'); return; }
-  var d={liters:Math.round(lit*10)/10, src:draft.src}; if(km) d.km=km; var cost=parseFloat(g('fCost').replace(',','.')); if(draft.src==='תחנת דלק' && cost>0) d.cost=cost;
+  var cost=draft.src==='תחנת דלק' ? sumOf(g('fCost')) : null; if(cost!==cost){ showErr('fuErr','כמה שולם: '+SUM_ERR+'.'); return; }
+  var d={liters:Math.round(lit*10)/10, src:draft.src}; if(km) d.km=km; if(cost>0) d.cost=cost;
   lsSet('gazgal-my-truck', pl); fleetQueue('fuel', pl, d); after('⛽ נרשם: '+d.liters+' ליטר · '+draft.src);
 }
 function confirmFault(){
@@ -1167,7 +1188,7 @@ function keepEarly(jno, meta, check){
   var isToday=function(ms){ return !!ms && dateStr(new Date(ms))===todayStr(); }, same=isToday(state.firstAt), fac=(state.facility||[]).filter(function(f){ return isToday(idMs(f)); });
   if(!state.stops.length && !fac.length && !(same && (state.truck || state.prevManual || state.pinkExit || state.dayNote))) return null;
   if(!same) state=migrate(Object.assign(fresh(state), {start:state.start, stops:state.stops, phase:state.phase}));
-  state.facility=fac; state.stops.forEach(function(x){ if(!x.journal) x.journal=jno; });
+  state.facility=fac; state.stops.forEach(function(x){ if(!x.journal) x.journal=jno; if(x.fromJournal===jno) x.fromJournal=''; });
   Object.assign(state, {source:'pdf', journal:jno, date:meta.date||'', driver:meta.driver||'נהג', check:check, journals:[]});
   return {stops:state.stops.length};
 }
@@ -1215,6 +1236,7 @@ async function applyJournal(res, append, src){
 function bashanOn(){ return !!BOT_API && bot.status==='active' && bot.bashan===true; }
 async function bashanCheck(){
   try{ var r=await botFetch('/api/pair'); if(!r.ok) return; var j=await r.json().catch(function(){ return {}; });
+    if(j.name && j.name!==bot.name){ bot.name=j.name; lsSet('gazgal-bot-name', j.name); }
     var on=j.bashan===true; if(on!==bot.bashan){ bot.bashan=on; lsSet(BSH_LS, on?1:0); redraw(); } }catch(e){}
 }
 /* paid before the driver comes = an order "בהזמנה" (01) with a receipt number in Bashan. Checked 09/12 on six months of
@@ -1902,7 +1924,7 @@ function officeResultHtml(){
   } else {
     /* everything is known (the customer from Bashan, how many, how it is paid): one tap (נדיר 11/12) */
     var whole=f.k && msg.intent==='add' && (msg.q['1']||msg.q['2']) && msg.pay && !msg.amg;
-    if(whole) out+='<button class="btn btn-accent" type="button" data-offadd="1">➕ הוסף לסבב</button>';
+    if(whole) out+='<button class="btn btn-accent" type="button" data-offadd="1">➕ הוסף לסבב'+(msg.pay==='collect' ? ' · לגבות '+money(hotSum({q:msg.q, kit:msg.kit, bsh:{off:offOf(f.k)}}).auto) : '')+'</button>';
     out+='<button class="btn '+(whole?'btn-ghost btn-sm':'btn-accent')+'" type="button" data-offnew="1">'+(whole?'✏️ לפתוח ולשנות לפני ההוספה':'המשך — לקוח חדש לסבב')+'</button>';
   }
   return out+(bot.ackId ? '<div class="grid2"><button class="btn btn-ghost btn-sm" type="button" id="offDone">✓ טופל — סגור</button><button class="btn btn-ghost btn-sm" type="button" data-close>אחר כך</button></div>'+
@@ -1925,7 +1947,7 @@ function fillHot(f,msg){
   var left=miss.length?' <b>חסר: '+miss.join(', ')+'.</b>':'';
   if(h2) h2.insertAdjacentHTML('afterend', f.k ? '<div class="okbox">✓ הפרטים מבש״ן.'+left+'</div>' :
     '<div class="note" style="font-weight:800">'+(bashanOn()?'חפש את הלקוח בשדה החיפוש, או השלם ידנית.':'השלם את הפרטים מההודעה או מהמשרד.')+left+'</div>');
-  if(f.k && f.card===String(f.k.cust)){ draft.bsh={cust:f.card, block:f.k.block||null}; var bi=document.getElementById('hBshInfo'); if(bi) bi.innerHTML=bshLines(f.k); }
+  if(f.k && f.card===String(f.k.cust)){ draft.bsh={cust:f.card, block:f.k.block||null, off:offOf(f.k)}; var bi=document.getElementById('hBshInfo'); if(bi) bi.innerHTML=bshLines(f.k); updHotAmt(); }
   var first=document.getElementById(!f.name?'hName':!f.city?'hCity':''); if(first) setTimeout(function(){ try{ first.focus(); }catch(e){} }, 50);
 }
 /* 🔍 Q28 — the hot order's Bashan search (the driver's card: field data only — bashan-api without for=office) */
@@ -1940,13 +1962,17 @@ async function bshSearch(q){ var my=++bshSeq, box=document.getElementById('hBshL
   box.innerHTML = hits==null ? '<p class="hint">אין כרגע חיבור לבש״ן — ממלאים ידנית.</p>' : !hits.length ? '<p class="hint">לא נמצא בבש״ן. אפשר למלא ידנית.</p>' :
     hits.map(function(h){ return '<button class="btn btn-ghost btn-sm" type="button" data-bshc="'+esc(h.cust)+'" style="display:block;width:100%;text-align:start"><b>'+esc(h.name||'ללא שם')+' · '+esc(h.cust)+'</b><br><small>'+bshHitLine(h)+'</small></button>'; }).join('')+
     (hits.length>=10?'<p class="hint">יש עוד — לדייק את החיפוש (טלפון או מספר לקוח הכי מדויקים).</p>':''); }
+/* 🏷️ #800: what comes off one cylinder for this customer, with VAT. Bashan itself takes his discount code ("20 ש״ח") off every cylinder. The "special price" that some cards also
+   have is not used by it (5,444 orders of 09–12/2026: the code, or the whole price list), so it is not counted here and not shown to the driver */
+function offOf(k){ var o={}; (k && k.discounts || []).forEach(function(d){ var c=String(d.item==null?'':d.item).trim(), m=/^\s*(\d+(?:[.,]\d+)?)\s*(?:ש|₪)/.exec(d.text||''); if(c!=='1' && c!=='2') return;
+  var n=m ? parseFloat(m[1].replace(',','.')) : d.pct>0 ? Math.round(PRICE[c]*d.pct)/100 : 0; if(n>0 && n<PRICE[c]) o[c]=n; }); return o; }
 /* ⛔ 💰 🏷️ 🔧 🛢️ — what the driver must know about a customer, from his Bashan card (the hot order and 👤 כרטיס לקוח) */
 function bshLines(k, noLast){   /* noLast: the card lists the supplies itself */
-  var ins=k.inspection||{}, s0=(k.supplies||[])[0], L=[];
+  var ins=k.inspection||{}, s0=(k.supplies||[])[0], L=[], D=(k.discounts||[]).filter(function(d){ return d.text || d.pct>0; });
   if(k.block) L.push('<div class="note" style="background:var(--bad-bg);color:var(--bad);font-weight:800">⛔ '+esc(String(k.block.text||'חסום'))+'</div>');
   L.push('<div class="note">'+[
     '💰 '+(k.balance>0?'<b>חוב '+money(k.balance)+'</b> — לגבות במקום אם אפשר':k.balance<0?'זכות '+money(-k.balance):'אין חוב'),
-    (k.discounts||[]).length ? '🏷️ הנחה: '+k.discounts.map(function(d){ return esc((d.itemDesc||'פריט '+d.item)+' '+(d.text||(d.pct?d.pct+'%':d.price?'מחיר '+money(d.price):''))); }).join(' · ') : '',
+    D.length ? '🏷️ הנחה: '+D.map(function(d){ return esc((d.itemDesc||'פריט '+d.item)+' '+(d.text||d.pct+'%')); }).join(' · ') : '',
     '🔧 '+(ins.state==='ok'?'תקנית בתוקף עד '+esc(ins.until):ins.state==='soon'?'תקנית פגה בעוד '+(Number(ins.days)||0)+' ימים':ins.state==='expired'?'<b>תקנית פגה ב־'+esc(ins.until)+'</b>':ins.state==='notNeeded'?'לא צריך תקנית':'אין תקנית רשומה'),
     s0 && !noLast ? '🛢️ אספקה אחרונה '+esc(s0.date)+' · '+esc((s0.items||[]).map(function(i){ return i.desc+(i.qty>1?' ×'+i.qty:''); }).join(', '))+(s0.paid?' · שולם':'') : ''
   ].filter(Boolean).join('<br>')+'</div>');
@@ -1957,14 +1983,14 @@ async function bshPick(c){ var my=++bshSeq, box=document.getElementById('hBshLis
   var k=null; try{ var r=await botFetch('/api/bashan/customer/'+encodeURIComponent(c)); if(r.ok) k=await r.json(); }catch(e){}
   if(my!==bshSeq || !document.getElementById('hBshList')) return;
   if(!k || !k.cust){ box.innerHTML='<p class="hint">לא הצלחתי לטעון את הכרטיס מבש״ן — נסה שוב או מלא ידנית.</p>'; return; }
-  box.innerHTML=''; draft.bsh={cust:String(k.cust), block:k.block||null};   /* not the whole card: the draft is kept on the phone for resume (Jarvis #460) */
+  box.innerHTML=''; draft.bsh={cust:String(k.cust), block:k.block||null, off:offOf(k)};   /* not the whole card: the draft is kept on the phone for resume (Jarvis #460) */
   var set=function(id,v){ var e=document.getElementById(id); if(e){ e.value=v||''; e.style.borderColor=''; } };
   var ph=(k.phones||[]).filter(function(p){ return p.num; }).map(function(p){ return p.num; });
   set('hName',k.name); set('hCust',k.cust); set('hStreet',k.street); set('hHouse',k.house); set('hEnt',k.ent); set('hApt',k.apt); set('hCity',k.city); set('hPhone',ph[0]); set('hPhone2',ph[1]);
   var q=document.getElementById('hBsh'); if(q) q.value='';
-  if(info) info.innerHTML=bshLines(k);
+  if(info) info.innerHTML=bshLines(k); updHotAmt();
   toast('הפרטים מולאו מבש״ן — '+(k.name||k.cust)); }
-document.addEventListener('input',function(ev){ var t=ev.target; if(t && t.id==='hCust' && draft && draft.bsh && t.value.trim()!==draft.bsh.cust){ draft.bsh=null; var bi=document.getElementById('hBshInfo'); if(bi) bi.innerHTML=''; return; }   /* another customer now — the Bashan lines were his (Jarvis #460) */
+document.addEventListener('input',function(ev){ var t=ev.target; if(t && t.id==='hCust' && draft && draft.bsh && t.value.trim()!==draft.bsh.cust){ draft.bsh=null; var bi=document.getElementById('hBshInfo'); if(bi) bi.innerHTML=''; updHotAmt(); return; }   /* another customer now — the Bashan lines were his (Jarvis #460) */
   if(!t || t.id!=='hBsh') return; clearTimeout(bshTm); var v=t.value; bshTm=setTimeout(function(){ bshSearch(v.trim()); }, 350); });
 /* ✅ נדיר 11/12: the office's screenshot hides the last digit of the customer number (the blue box), so "99759" was read as "9975" — another
    customer's card, block and phones on the stop, and the report and an invoice request on him too. A number that did not come from
@@ -1996,10 +2022,16 @@ function custWarn(s){ return s.custBad && s.custBad===bcCustOf(s) && custTyped(s
 var hotBusy=false;
 async function checkHot(){ if(hotBusy || !bashanOn()) return; hotBusy=true; var ch=false;
   try{ var L=state.stops.filter(function(s){ return custTyped(s) && s.custChk!==bcCustOf(s); }).slice(0,3);
-    for(var i=0;i<L.length;i++){ var s=L[i], c=bcCustOf(s), r=await bshGet('customer/'+c); if(!r.k && !r.gone) break; if(bcCustOf(s)!==c) continue;
-      s.custChk=c; s.custBad=s.custOk!==c && (r.gone || custWrong(s,r.k)) ? c : ''; ch=true; if(s.custBad) toast('⚠️ '+s.name+': מספר הלקוח לא תואם לבש״ן'); }
+    for(var i=0;i<L.length;i++){ var s=L[i], c=bcCustOf(s), r=sheetStop===s.id ? null : await bshGet('customer/'+c); if(!r || sheetStop===s.id) continue;   /* he is at its window: nothing there changes under his hand. The next round */
+      if(!r.k && !r.gone) break; if(bcCustOf(s)!==c) continue;
+      s.custChk=c; s.custBad=s.custOk!==c && (r.gone || custWrong(s,r.k)) ? c : ''; ch=true; var ho=s.custBad || !r.k ? '' : hotOff(s, r.k); if(s.custBad || ho) toast(s.custBad ? '⚠️ '+s.name+': מספר הלקוח לא תואם לבש״ן' : s.name+': '+ho, 5000); }
   }finally{ hotBusy=false; }
   if(ch){ save(); redraw(); } }
+/* 🏷️ #800: his discount, on an order that was added without it (the number was typed by hand, or there was no reception). Only on a sum this app counted and may count again:
+   not one he typed, not one that came with an order from another driver (Bashan's own price, most often), and not once the order was handled */
+function ownSum(s){ return s.hot && !s.handFrom && !s.amtBy && s.status==='pending'; }
+function hotOff(s,k){ if(!ownSum(s)) return ''; var o=offOf(k), d=Math.round(s.items.reduce(function(t,i){ return t+i.qty*(o[i.code]||0); },0)*100)/100;
+  s.discGross=d; return d ? '🏷️ הנחה של '+money(d)+' לפי הכרטיס שלו, הסכום עכשיו '+money(totalOf(s,false)) : ''; }
 /* the number on the order is someone else's: nothing of him is shown — who the customer probably is, and one tap to fix */
 async function bcOther(s, my){ var box=document.getElementById('bcBody'), c=bcCustOf(s); if(!box) return; if(s.custBad!==c){ s.custBad=s.custChk=c; save(); }
   var head='<div class="note" style="background:var(--bad-bg);color:var(--bad);font-weight:800">⚠️ מספר הלקוח בהזמנה ('+esc(c)+') לא תואם ללקוח הזה בבש״ן. כנראה נקרא לא נכון מהצילום.</div>', keep='<button class="btn btn-ghost btn-sm" type="button" data-bcok="'+esc(c)+'">המספר נכון — הצג את הכרטיס</button>';
@@ -2007,7 +2039,7 @@ async function bcOther(s, my){ var box=document.getElementById('bcBody'), c=bcCu
   var x=await bshFind(s,c); box=document.getElementById('bcBody'); if(my!==bcSeq || !box) return;
   box.innerHTML=head+(x.hit ? '<div class="mem"><b>הלקוח בבש״ן</b><span>'+esc(x.hit.name)+' · <span class="num">'+esc(x.hit.cust)+'</span></span><span>'+bshHitLine(x.hit)+'</span></div><button class="btn btn-accent" type="button" data-bcfix="'+esc(x.hit.cust)+'">✓ זה הלקוח — תקן בהזמנה</button>' : x.off ? '<p class="hint">אין כרגע חיבור לבש״ן — נסה שוב.</p>' : '<p class="hint">לא מצאתי אותו בבש״ן לפי הטלפון, השם והרחוב. כדאי לברר במשרד.</p>')+keep; }
 async function bcFix(cust){ var s=byId(sheetPreset); if(!s) return; var r=await bshGet('customer/'+cust); if(!r.k){ toast('אין קליטה — נסה שוב'); return; }
-  s.cust=String(r.k.cust); s.custChk=s.cust; s.custBad=''; if(r.k.block) s.block=r.k.block; else delete s.block; save(); render(); openSheet('bcard', s.id); toast('✓ מספר הלקוח תוקן ל־'+s.cust); }
+  s.cust=String(r.k.cust); s.custChk=s.cust; s.custBad=''; if(r.k.block) s.block=r.k.block; else delete s.block; var ho=hotOff(s,r.k); save(); render(); openSheet('bcard', s.id); toast('✓ מספר הלקוח תוקן ל־'+s.cust+(ho?' · '+ho:''), ho?5000:0); }
 /* 👤 Q3/Q4 (נדיר 09/12): the customer's card from Bashan, on every stop. Live when there is reception; a card opened today is kept
    on the phone for the day (no reception → that copy, with its time), and gone the next day. Only the driver's card — no mails, receipts or office fields. */
 var BC_LS='gazgal-bcard';
@@ -2035,8 +2067,16 @@ async function bcLoad(cust, s){ var my=++bcSeq, box=document.getElementById('bcB
   if(custTyped(s) && (r.gone || (k && k.cust && custWrong(s,k)))){ bcOther(s,my); return; }
   if(k && k.cust){ bcKeep(k); box.innerHTML=bcHtml(k, Date.now(), false); return; }
   box.innerHTML = kept ? bcHtml(kept.k, kept.at, true) : '<p class="hint">אין כרגע חיבור לבש״ן, ואין עותק מהיום בטלפון. נסה שוב כשיש קליטה, או התקשר למשרד.</p>'; }
-function updHotAmt(){ var a=document.getElementById('hAmt'); if(!a||!draft||!draft.q) return;
-  a.textContent=money(draft.q['1']*PRICE['1']+draft.q['2']*PRICE['2']+(draft.kit?draft.q['1']*PRICE.dep1+draft.q['2']*PRICE.dep2:0)); }
+/* 💰 #800: the sum of an order he adds: the price list, less what comes off for this customer (the gas, never a deposit) — or what he types instead, with no reason asked (#397).
+   What is ordered, or for whom, was changed: it is counted again. The office sees a sum that was typed, in the day's report and in the request */
+function hotSum(d){ var q=d.q, o=d.bsh && d.bsh.off || {}, off=q['1']*(o['1']||0)+q['2']*(o['2']||0), list=q['1']*PRICE['1']+q['2']*PRICE['2']+(d.kit?q['1']*PRICE.dep1+q['2']*PRICE.dep2:0);
+  return {list:list, off:Math.round(off*100)/100, auto:Math.round((list-off)*100)/100}; }
+function updHotAmt(typed){ var a=document.getElementById('hAmt'), w=document.getElementById('hAmtWhy'); if(!a||!draft||!draft.q) return; var m=hotSum(draft);
+  if(!typed){ draft.amt=null; a.value=m.auto; }
+  w.innerHTML = draft.amt!=null ? '<span>✏️ סכום שהקלדת. לפי החישוב: <b>'+money(m.auto)+'</b></span><button class="linkish" type="button" data-hauto="1">↺ חזרה לחישוב</button>' :
+    m.off ? '<span>🏷️ אחרי הנחה של <b>'+money(m.off)+'</b> ללקוח הזה. לפני ההנחה: '+money(m.list)+'</span>' : ''; }
+/* how the sum came to be, for the office: only when it is not simply the price list */
+function sumWords(s){ return s.amtBy ? 'הסכום הוקלד בשטח: '+money(s.amtBy.n)+' (לפי החישוב: '+money(s.amtBy.auto)+')' : s.hot && s.discGross>0 ? 'סכום: '+money(totalOf(s,false))+' אחרי הנחה של '+money(s.discGross)+' לפי הכרטיס בבש״ן' : ''; }
 
 /* 🚨 urgent: this stop goes next from wherever the driver is, and everything else is re-ordered from ITS location */
 async function urgentRoute(id){
@@ -2063,7 +2103,7 @@ async function urgentRoute(id){
 var BOT_API = location.hostname==='localhost' ? 'http://localhost:8787' : 'https://bot.gazgal.com';
 var BOT_KEY_LS='gazgal-bot-key', INBOX_LS='gazgal-inbox';
 var BSH_LS='gazgal-bashan-on';
-var bot={status:'off', inbox:[], polling:null, ackId:null, name:'', bashan:lsGet(BSH_LS,0)===1};
+var bot={status:'off', inbox:[], polling:null, ackId:null, name:lsGet('gazgal-bot-name',''), bashan:lsGet(BSH_LS,0)===1};
 try{ bot.inbox=JSON.parse(localStorage.getItem(INBOX_LS)||'[]')||[]; }catch(e){ bot.inbox=[]; }
 try{ bot.status=localStorage.getItem('gazgal-bot-status')||'off'; }catch(e){}
 function botKey(){
@@ -2091,12 +2131,13 @@ async function pollInbox(quiet,force){
   try{ flushDns(); flushSafety(); }catch(e){}
   if(!BOT_API || bot.status!=='active' || (document.hidden && !force)) return;
   try{
-    var last=bot.inbox.reduce(function(t,m){ return Math.max(t,m.received||0); },0);
+    bot.inbox.forEach(function(m){ if(m.ack) msgSend(m); });
+    var last=bot.inbox.reduce(function(t,m){ return Math.max(t,m.received||0); },0), asked=Date.now();
     var r=await botFetch('/api/inbox'+(last?'?since='+(last-1):''));
     if(r.status===401||r.status===403){ setBotStatus('off'); try{ localStorage.removeItem(BC_LS); }catch(e){} render(); return; }   /* disconnected: no customer's card stays on the phone (Jarvis #478) */
     var j=await r.json(), before=newCount(), fresh=0;
     (j.messages||[]).forEach(function(m){ var i=bot.inbox.findIndex(function(x){ return x.id===m.id; });
-      if(i<0){ bot.inbox.push(m); if(m.status==='new') fresh++; } else bot.inbox[i]=Object.assign(bot.inbox[i], {status:m.status, result:m.result}); });
+      if(i<0){ bot.inbox.push(m); if(m.status==='new') fresh++; } else if(!bot.inbox[i].ack && !(bot.inbox[i].ackAt>asked)) Object.assign(bot.inbox[i], {status:m.status, result:m.result}); });
     saveInbox();
     if(fresh && !quiet){ toast('📥 '+(fresh>1?fresh+' הודעות חדשות':'הודעה חדשה')+' מהמשרד'); try{ navigator.vibrate && navigator.vibrate([180,80,180]); }catch(e){} }
     if(newCount()!==before) redraw();
@@ -2152,9 +2193,9 @@ function livePayload(pos){
       .concat(next),
     truck: tn ? tn.v : null, plate: state.truck||'', pos: pos||null };
 }
-function scheduleLive(){ if(typeof bot==='undefined' || !bot || bot.status!=='active' || state.source!=='pdf') return; clearTimeout(scheduleLive.t); scheduleLive.t=setTimeout(sendLive, 6000); }
+function scheduleLive(){ if(typeof bot==='undefined' || !bot || bot.status!=='active' || !realDay()) return; clearTimeout(scheduleLive.t); scheduleLive.t=setTimeout(sendLive, 6000); }
 async function sendLive(closed){
-  if(!BOT_API || bot.status!=='active' || state.source!=='pdf' && !closed) return;
+  if(!BOT_API || bot.status!=='active' || !realDay() && !closed) return;
   var pos=null;
   if(!closed && state.phase==='route' && shareLoc()) pos=await livePos();
   try{ await botFetch('/api/live',{method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify(closed ? {closed:true} : livePayload(pos))}); }catch(e){}
@@ -2198,7 +2239,7 @@ async function pollOffice(){ if(!BOT_API || bot.status!=='active' || pollOffice.
 /* ⛔ a customer of the day who owes more than 60 days past his terms (💰 חובות, #64 — Bashan's aging report in the office):
    said on his card, and kept on the stop so it shows without reception too. The server answers only about the stops of this
    driver's day as his phone backed it up — asked again every 3 minutes until the backup is there */
-async function pollDebts(){ if(state.source!=='pdf') return;
+async function pollDebts(){ if(!realDay()) return;
   var cs=pending().map(custNo).filter(function(c,i,a){ return c && a.indexOf(c)===i; }).slice(0,80);
   if(!cs.length || Date.now()-(pollDebts.at||0)<180e3) return; pollDebts.at=Date.now();
   try{ var r=await botFetch('/api/debts',{method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({custs:cs})}); if(!r.ok) return;
@@ -2215,11 +2256,12 @@ async function pollMore(){
     var r=await botFetch('/api/journals'); if(r.ok){ var j=await r.json(), before=bot.journals.length; bot.journals=j.journals||[];
       if(bot.journals.length>before) toast('📄 הגיע יומן מהמשרד'); if(bot.journals.length!==before) redraw(); }
   }catch(e){}
-  try{ var rt=await botFetch('/api/tasks'); if(rt.ok){ var jt=await rt.json(), had=(bot.tasks||[]).length; bot.tasks=(jt.tasks||[]).filter(function(x){ return !state.stops.some(function(s){ return s.officeTask===x.id; }); });
+  await Promise.race([flushAcks(), sleep(8000)]); var asked=Date.now();
+  try{ var rt=await botFetch('/api/tasks'); if(rt.ok){ var jt=await rt.json(), had=(bot.tasks||[]).length; bot.tasks=(jt.tasks||[]).filter(function(x){ return !ackQ[x.id] && !(ackDone[x.id]>asked) && !state.stops.some(function(s){ return s.officeTask===x.id; }); });
     if(bot.tasks.length>had){ var nw=bot.tasks[bot.tasks.length-1], nwd=nw.data||{}; toast(nwd.kind==='driverorder' ? '🤝 '+(nwd.fromDriver||'נהג אחר')+' העביר לך הזמנה' : '🛠 מטלה חדשה מהמשרד'); try{ navigator.vibrate && navigator.vibrate([180,80,180]); }catch(e){} redraw(); }
     handSync(jt); } }catch(e){}
-  await pollOffice(); if(bot.backupDirty) await doBackup(); pollDebts();   /* the backup first — the server answers by it (Jarvis, #94) */
-  syncPlaces().then(syncStands); flushOutbox(); backfillOutbox(); syncTrucks(); syncFleet(); syncCountLog();
+  await pollOffice(); if(!bot.restoreKnown) await checkRestore(); if(bot.backupDirty) await doBackup(); pollDebts();   /* the backup first — the server answers by it (Jarvis, #94) */
+  syncPlaces().then(syncStands); flushOutbox(); backfillOutbox(); flushLate(); syncTrucks(); syncFleet(); syncCountLog(); if(lsGet(CLKQ_LS,[]).length) flushClock();
 }
 /* נדיר 22/12 (#724): a file that was sent to him by mistake (a technician's service order) stayed on the screen, with no way to close it */
 async function removeOfficeJournal(id){ var jr=bot.journals.filter(function(x){ return x.id===id; })[0]||{};
@@ -2238,35 +2280,76 @@ async function loadOfficeJournal(id){
 }
 
 /* ---- FEEDBACK #19: the open day is copied to the server after every change, so another phone can pick it up ---- */
+/* #779: a day is worth keeping also with no journal — an order from the office's message, a task, a delivery note. Not the sample, and not an empty one */
+function realDay(){ return state.source==='pdf' || (state.source==='none' && state.stops.length>0); }
+/* #774: what he did while a copy was on its way counted as saved with it, and the copy on the server stayed one step behind. Every change has a number, and
+   one copy goes at a time */
+var backSeq=0, backRun=null;
 function scheduleBackup(){
-  if(typeof bot==='undefined' || !bot || !BOT_API || bot.status!=='active' || state.source!=='pdf') return;
-  bot.backupDirty=true; clearTimeout(scheduleBackup.t); scheduleBackup.t=setTimeout(doBackup, 8000);
+  if(typeof bot==='undefined' || !bot || !BOT_API || bot.status!=='active' || !realDay()) return;
+  backSeq++; bot.backupDirty=true; clearTimeout(scheduleBackup.t); scheduleBackup.t=setTimeout(doBackup, 8000);
 }
-async function doBackup(){
-  if(!bot.backupDirty || state.source!=='pdf') return;
+function doBackup(){ if(!backRun){ var end=function(){ backRun=null; }; backRun=sendBackup().then(end, end); } return backRun; }
+async function sendBackup(){
+  if(!bot.backupDirty || !realDay()) return;
+  /* the server keeps one copy for a driver. A day with no journal does not take the place of another round of today before we know what is there */
+  if(state.source!=='pdf'){ if(!bot.restoreKnown) await checkRestore(); if(!bot.restoreKnown || bot.restore || !realDay()) return; }
+  var n=backSeq;
   try{
     var body=JSON.stringify({day:dayOf(), stops:state.stops.length, done:done().length, data:JSON.stringify(state)});
     var r=await botFetch('/api/backup',{method:'POST', headers:{'content-type':'application/json'}, body:body});
-    if(r.ok){ bot.backupDirty=false; bot.backupAt=Date.now(); }
+    if(r.ok){ bot.backupAt=Date.now(); if(backSeq===n) bot.backupDirty=false; else { clearTimeout(scheduleBackup.t); scheduleBackup.t=setTimeout(doBackup, 1000); } }
   }catch(e){ /* no signal — the next change or the next poll tries again */ }
 }
+/* restoreKnown: the copy on the server is known here — his own round, or one he was asked about */
 async function checkRestore(){
-  if(state.source==='pdf' || !BOT_API || bot.status!=='active') return;   /* only a phone with no day open is offered a restore */
-  try{ var r=await botFetch('/api/backup'); if(!r.ok) return; var b=(await r.json()).backup;
-    if(b && b.day===todayStr() && b.stops>0){ bot.restore=b; redraw(); } }catch(e){}
+  if(state.source==='pdf' || !BOT_API || bot.status!=='active') return;   /* only a phone with no journal open is offered a restore */
+  try{ var r=await botFetch('/api/backup'); if(!r.ok) return; var b=(await r.json()).backup, on=!!b && b.day===todayStr() && b.stops>0 && await restoreAsk(b), had=!!bot.restore;
+    bot.restoreKnown=true; bot.restore=on ? b : null; if(on || had) redraw(); }catch(e){}
+}
+/* #782: a copy that came before the closing was offered after it, as if the round were still open. Not a round that was closed on this phone, not the day that is
+   open here, not one he put away with ✕. Another round of the same date is offered as before */
+var RSTX_LS='gazgal-restore-off';
+function roundKey(b,s){ return b.day+'|'+(s.firstAt||s.journal||''); }
+async function restoreAsk(b){
+  var s=null; try{ s=JSON.parse(b.data); }catch(e){} if(!s || !s.stops) return false;
+  if(lsGet(RSTX_LS,'')===roundKey(b,s)) return false;
+  if(state.source==='none' && state.stops.length && ((s.firstAt && s.firstAt===state.firstAt) || s.stops.every(function(x){ var y=byId(x.id); return y && (x.status==='pending' || y.status!=='pending'); }))) return false;
+  var idx=await dayIndex().catch(function(){ return []; });
+  return !idx.some(function(x){ var js=x.journals||[]; if(x.date!==b.day) return false;
+    if(x.first && s.firstAt) return x.first===s.firstAt;
+    return !!x.closedAt && (s.journal ? js.indexOf(s.journal)>=0 : !js.length) && Date.parse(x.closedAt)+120000>=b.updated; });
+}
+function restoreNo(){ var b=bot.restore; if(!b) return; var s={}; try{ s=JSON.parse(b.data)||{}; }catch(e){}
+  lsSet(RSTX_LS, roundKey(b,s)); bot.restore=null; render(); if(realDay()) scheduleBackup();
+  toastUndo('הגיבוי הוסר מהמסך', function(){ lsSet(RSTX_LS,''); bot.restore=b; render(); }); }
+/* the copy comes onto a phone where he already did something today: both stay. What is closed on either one is closed */
+function joinDay(s, m){
+  if(!m || m.source==='sample') return s;
+  var by={}, same=!!m.firstAt && dateStr(new Date(m.firstAt))===todayStr(); s.stops.forEach(function(x){ by[x.id]=x; });
+  m.stops.forEach(function(y){ var x=by[y.id]; if(!x) s.stops.push(y); else if(x.status==='pending' && y.status!=='pending') s.stops[s.stops.indexOf(x)]=y; });
+  if(m.source==='pdf' && s.source!=='pdf') ['source','journal','date','check'].forEach(function(k){ s[k]=m[k]; });
+  (m.journals||[]).forEach(function(j){ if(!s.journals.some(function(i){ return i.no===j.no; })) s.journals.push(j); });
+  s.stops.forEach(function(x){ if(!x.journal && s.source==='pdf') x.journal=s.journal; });
+  s.dnMax=Math.max(s.dnMax||0, m.dnMax||0); if(m.phase==='route') s.phase='route';
+  ['counts','facility'].forEach(function(k){ var L=s[k]=s[k]||[]; (m[k]||[]).forEach(function(c){ if(dateStr(new Date(idMs(c)))===todayStr() && !L.some(function(i){ return i.id===c.id; })) L.push(c); }); L.sort(function(a,b){ return idMs(a)-idMs(b); }); });
+  if(same){ if(!s.firstAt || m.firstAt<s.firstAt) s.firstAt=m.firstAt;
+    ['truck','truckPrev','prevManual','pinkExit','dayNote','driver'].forEach(function(k){ if(!s[k] && m[k]) s[k]=m[k]; });
+    if(m.handover && s.handover.cash==null && s.handover.nq==null) s.handover=m.handover; }
+  return s;
 }
 function restoreDay(){
   var b=bot.restore; if(!b) return;
-  try{ var s=JSON.parse(b.data); if(!s || !s.stops) throw new Error('bad'); var mem=state.memory;
-    state=migrate(s); state.memory=Object.assign({}, s.memory||{}, mem||{}); bot.restore=null; save();
-    after('✓ היום שוחזר: '+b.done+'/'+b.stops+' עצירות. צילומים (צ׳קים, עמדות) לא עוברים בגיבוי.'); }
+  try{ var s=JSON.parse(b.data); if(!s || !s.stops) throw new Error('bad'); var mem=state.memory, here=state.source!=='sample' && state.stops.length>0;
+    s=joinDay(migrate(s), state); s.memory=Object.assign({}, s.memory||{}, mem||{}); state=s; bot.restore=null; bot.restoreKnown=true; save();
+    after('✓ היום שוחזר: '+b.done+'/'+b.stops+' עצירות.'+(here?' מה שהיה בטלפון הזה נשאר.':'')+' צילומים (צ׳קים, עמדות) לא עוברים בגיבוי.'); }
   catch(e){ toast('הגיבוי לא תקין — לא שוחזר'); }
 }
 
 /* ---- FEEDBACK #21: an order the driver typed himself waits for the office's OK before it can be supplied ---- */
 function reqText(s){
   return 'הזמנה חדשה מהשטח (לא מהמשרד)\n'+s.name+(s.cust && !/^hot-/.test(s.cust)?' · צרכן '+s.cust:'')+'\n'+addr(s)+', '+s.city+'\n'+
-    s.items.filter(function(i){ return i.qty; }).map(function(i){ return i.qty+'×'+itemLabel(i); }).join(', ')+
+    s.items.filter(function(i){ return i.qty; }).map(function(i){ return i.qty+'×'+itemLabel(i); }).join(', ')+(sumWords(s)?'\n'+sumWords(s):'')+
     ((s.phones||[]).filter(Boolean).length?'\nטלפון: '+s.phones.filter(Boolean).join(', '):'')+(s.note?'\nהערה: '+s.note:'');
 }
 function flushRequests(){
@@ -2297,20 +2380,27 @@ document.addEventListener('visibilitychange',function(){ if(!document.hidden){ p
    next round of the timer may be three minutes away — by then the phone is in his pocket again (#421) */
 var backAt=0;
 function sendWaiting(){ if(!BOT_API || bot.status!=='active' || navigator.onLine===false || Date.now()-backAt<15000) return; backAt=Date.now();
-  if(bot.backupDirty) doBackup(); syncPlaces().then(syncStands).catch(function(){}); flushOutbox(); syncFleet(true); syncTrucks(); syncCountLog(); }
+  if(bot.backupDirty) doBackup(); syncPlaces().then(syncStands).catch(function(){}); flushOutbox(); flushLate(); flushAcks(); if(lsGet(CLKQ_LS,[]).length) flushClock(); syncFleet(true); syncTrucks(); syncCountLog(); }
 window.addEventListener('online', function(){ try{ flushDns(); flushSafety(); }catch(e){} sendWaiting(); });
 /* FEEDBACK #64: on a phone that cannot install the app (Android Go) the browser may clear site data when space runs low — ask to keep it */
 try{ if(navigator.storage && navigator.storage.persist) navigator.storage.persisted().then(function(ok){ if(!ok) navigator.storage.persist(); }); }catch(e){}
 async function botAck(status,result){
   var id=bot.ackId; if(!id || !BOT_API) return; bot.ackId=null;
-  var m=bot.inbox.filter(function(x){ return x.id===id; })[0]; if(m){ m.status=status; m.result=result||''; saveInbox(); }
-  try{ await botFetch('/api/ack',{method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({id:id, status:status, result:result||''})}); }catch(e){}
+  await msgSay(bot.inbox.filter(function(x){ return x.id===id; })[0]||{id:id}, status, result);
 }
+/* #789: one answer that was lost, and the next reading of the messages put a handled one back as waiting. What he did with it stays marked (ack) until the office's server has it,
+   and is sent again; until then the server's word about this message is the older one */
+var msgRun={};
+function msgSay(m, status, result){ m.status=status; m.result=result||''; m.ack=(m.ack||0)+1; saveInbox(); return msgSend(m); }
+function msgSend(m){ if(!msgRun[m.id]){ var end=function(){ delete msgRun[m.id]; }; msgRun[m.id]=msgGo(m).then(end, end); } return msgRun[m.id]; }
+async function msgGo(m){ var w;
+  while((w=m.ack)){ var st=0; try{ st=(await botFetch('/api/ack',{method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({id:m.id, status:m.status, result:m.result||''})})).status; }catch(e){}
+    if(!sentOk(st)) return; if(m.ack===w){ delete m.ack; m.ackAt=Date.now(); saveInbox(); } } }
 async function openInboxMsg(id){
   var m=bot.inbox.filter(function(x){ return x.id===id; })[0]; if(!m) return;
   var blob=null;
   if(m.has_image){ try{ var r=await botFetch('/api/image/'+encodeURIComponent(id)); if(r.ok) blob=await r.blob(); }catch(e){} if(!blob){ toast('אין קליטה — הצילום לא ירד. נסה שוב.'); return; } }
-  if(m.status==='new'){ m.status='seen'; saveInbox(); try{ botFetch('/api/ack',{method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({id:id, status:'seen'})}); }catch(e){} }
+  if(m.status==='new') msgSay(m, 'seen', '');
   closeSheet(); bot.ackId=id; officeIn={blob:blob, text:m.text||''}; openSheet('office');
 }
 async function pairAdmin(){
@@ -2349,7 +2439,8 @@ function botCard(){
   var n=newCount(), out='';
   if(bot.restore) out+='<section class="card" style="border:2px solid var(--accent)"><h3 style="margin:0">☁ נמצא גיבוי של היום</h3>'+
     '<p class="hint">נשמר ב־'+new Date(bot.restore.updated).toLocaleTimeString('he-IL',{hour:'2-digit',minute:'2-digit'})+' · '+bot.restore.done+'/'+bot.restore.stops+' עצירות. טלפון חדש או שהאפליקציה נמחקה? שחזר וממשיכים מאיפה שעצרת.</p>'+
-    '<button class="btn btn-accent" type="button" id="restoreDay">↺ שחזר את היום</button></section>';
+    (state.source==='none' && state.stops.length ? '<p class="hint">מה שכבר נעשה בטלפון הזה נשאר בכל מקרה. עד שבוחרים, הוא לא מגובה במשרד.</p>' : '')+
+    '<button class="btn btn-accent" type="button" id="restoreDay">↺ שחזר את היום</button><button class="btn btn-ghost btn-sm" type="button" id="restoreNo">✕ לא צריך — להסיר מהמסך</button></section>';
   (bot.tasks||[]).forEach(function(tk){ var d=tk.data||{}; if(d.kind==='driverorder'){ out+='<button class="btn btn-accent" type="button" data-taskadd="'+esc(tk.id)+'">🤝 הזמנה מ'+esc(d.fromDriver||'נהג אחר')+': '+esc(d.name||'')+(d.city?' · '+esc(d.city):'')+' — '+esc(String(d.text||'').slice(0,50))+' · הוסף לסבב</button>'; return; } out+='<button class="btn btn-accent" type="button" data-taskadd="'+esc(tk.id)+'">🛠 מטלה מהמשרד: '+esc(d.name||'')+(d.city?' · '+esc(d.city):'')+' — '+esc(String(d.text||'').slice(0,50))+' · הוסף לסבב</button>'; });
   bot.journals.forEach(function(j){ out+='<button class="btn btn-accent" type="button" data-jrload="'+esc(j.id)+'">📄 יומן מהמשרד מחכה — '+esc(j.name||'יומן')+' · '+
     (state.source==='pdf'?'הוסף לסבב':'טען')+'</button><button class="btn btn-ghost btn-sm" type="button" data-jrx="'+esc(j.id)+'">✕ לא שלי — להסיר מהמסך</button>'; });
@@ -2373,15 +2464,15 @@ function firstName(){ return (state.driver||'').split(' ')[0] || ''; }
 /* UX stage 0 (docs/driver-ux/REVIEW.md §3): two fixed things — where I am in the day, and 🆘 — and a row of what matters
    now: "+ הזמנה" during the route (it used to float over the Waze button), what is still waiting to reach the office,
    messages, the cash, "⋯ עוד". Nothing was removed: the journal line, the phase and the truck line are still here. */
-var waitIdb=0, waitAt=0;
+var waitIdb=0, waitLate=0, waitAt=0;   /* waitLate: notes and safety reports of closed days */
 function pokeWait(){ waitAt=0; refreshWait(); }
 function refreshWait(){ if(Date.now()-waitAt<5000) return; waitAt=Date.now();
-  Promise.all([outbox().catch(function(){ return []; }), idbGet('kv','fleetOut').catch(function(){ return []; })]).then(function(r){
-    var n=(r[0]||[]).length+((r[1])||[]).length;
-    if(n!==waitIdb){ waitIdb=n; redraw(); } }); }
+  Promise.all([outbox().catch(function(){ return []; }), idbGet('kv','fleetOut').catch(function(){ return []; }), dayIndex().catch(function(){ return []; })]).then(function(r){
+    var n=(r[0]||[]).length+((r[1])||[]).length, late=(r[2]||[]).reduce(function(a,x){ return a+(x.wait||0); },0);
+    if(n!==waitIdb || late!==waitLate){ waitIdb=n; waitLate=late; redraw(); } }); }
 function pendingSend(){ if(typeof bot==='undefined' || !BOT_API || bot.status!=='active') return 0;
-  var n=waitIdb+lsGet('gazgal-stand-dirty',[]).length+placesDirty().length;   /* day reports + fleet (IndexedDB) + photos, places, notes, safety, approvals */
-  state.stops.forEach(function(x){ if(x.dn && x.dn.no && !x.dn.up) n++; if(x.result && x.result.safeUp===false) n++; if(x.needsOk && !x.reqSent) n++; });
+  var n=waitIdb+waitLate+lsGet('gazgal-stand-dirty',[]).length+placesDirty().length+acksWait();   /* day reports + fleet (IndexedDB) + photos, places, notes, safety, approvals, what became of a task */
+  state.stops.forEach(function(x){ if(noteWaits(x)) n++; if(safeWaits(x)) n++; if(x.needsOk && !x.reqSent) n++; });
   return n; }
 function topbar(){
   var d=done().length, n=state.stops.length, t=cashTotals(), w=pendingSend(), onRoute=state.phase==='route' && cur(), onDay=state.phase==='route';   /* נדיר 14/12: "+ הזמנה" also after the last stop is done */
@@ -2451,7 +2542,7 @@ function badge(s){
 }
 function badgePay(s){
   var md=mode(s), amt=money(totalOf(s,false));
-  if(noCharge(s)) return '<div class="collect c-credit"><span>📋 בלי מחיר מבש״ן<small>המשרד מחייב</small></span><span>ללא חיוב</span></div>';
+  if(noCharge(s)) return '<div class="collect c-credit"><span>'+(s.amtBy?'✏️ הוקלד סכום 0':'📋 בלי מחיר מבש״ן<small>המשרד מחייב</small>')+'</span><span>ללא חיוב</span></div>';
   if(md==='collect') return '<div class="collect c-collect"><span>לגבות</span><span class="big num">'+amt+'</span></div>';
   if(md==='verify') return '<div class="collect c-verify"><span>לגבות?<small>'+(s.paidFlag?'':/שולם/.test(s.note||'')?'בהערה כתוב ״שולם״ — לוודא עם הלקוח':'לא מסומן כשולם — לוודא')+'</small></span><span class="big num">'+amt+'</span></div>';
   if(md==='paid') return (s.paidCheck?'<p class="hint" style="color:var(--bad);font-weight:700;margin:0 0 4px">⚠ בנקודה הראשונה של ההזמנה כבר נגבה כסף — לבדוק שלא גובים פעמיים</p>':'')+'<div class="collect c-paid"><span>'+(s.officePaid?'💳 שולם במשרד'+(s.officePaid.a?' '+money(s.officePaid.a):'')+'<small>'+esc([s.officePaid.how,s.officePaid.by].filter(Boolean).join(' · '))+'</small>':'שולם מראש')+'</span><span>לא גובים</span></div>';
@@ -2508,32 +2599,44 @@ function journalChips(){
    "כניסה לעבודה" / "יציאה מהעבודה" — as in the technician's app. The place at that moment only (נדיר: yes), never tracked.
    A tap is saved on the phone first and goes up when there is a connection, with the time it was tapped (the server: /api/clock,
    the worker from the paired device — never from the body). */
-var CLK_LS='gazgal-drv-clock', CLKQ_LS='gazgal-drv-clockq', clkBusy=false, clkWait=0;   /* clkWait: taps still waiting for their place */
+var CLK_LS='gazgal-drv-clock', CLKQ_LS='gazgal-drv-clockq', clkBusy=false, clkWait=0, clkTimer=0;   /* clkWait: taps still waiting for their place */
+/* #788: a tap is in the list the moment it is made (hold: its place may still come). It waited for the place outside of it, and an app that was closed in those seconds lost the tap.
+   #787: the list is read and written in one step, and only the one that went up leaves it. A tap made while another was on its way was written over by the old list */
+function clkHeld(x){ var d=(x.hold||0)-Date.now(); return d>0 && d<10000; }
+function clkEdit(fn){ var Q=fn(lsGet(CLKQ_LS,[])); lsSet(CLKQ_LS,Q); }
 function ilToday(){ return new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Jerusalem'}); }
 function clkHm(t){ return t ? new Date(t).toLocaleTimeString('he-IL',{hour:'2-digit',minute:'2-digit'}) : ''; }
 function clockState(){ var c=lsGet(CLK_LS,{}); return c && c.day===ilToday() ? c : {day:ilToday()}; }
-function clockCard(){ if(typeof bot==='undefined' || !BOT_API || bot.status!=='active') return ''; var c=clockState(), inn=c.state==='in', q=lsGet(CLKQ_LS,[]).length;
+function clockCard(){ if(typeof bot==='undefined' || !BOT_API || bot.status!=='active') return ''; var c=clockState(), inn=c.state==='in', q=lsGet(CLKQ_LS,[]).filter(function(x){ return !clkHeld(x); }).length;
   return '<section class="card" data-clockcard style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><div><b>⏱ '+(inn?'בעבודה מ־'+clkHm(c.inAt):c.outAt?'יצאת ב־'+clkHm(c.outAt):'עוד לא נכנסת היום')+'</b>'+(q?'<div class="hint" style="margin:0">⏳ '+q+' החתמות יעלו כשתהיה קליטה</div>':'')+
     '<div class="hint" style="margin:0">📍 בלחיצה נשמר המיקום של אותו רגע בלבד, לא מעקב. רק המנהלים רואים אותו.</div></div>'+
     '<button class="btn '+(inn?'btn-ghost':'btn-accent')+' btn-sm" type="button" data-clock="'+(inn?'out':'in')+'" style="width:auto;min-width:150px">'+(inn?'יציאה מהעבודה':'כניסה לעבודה')+'</button></section>'; }
 function clockTap(kind){
   var open=state.stops.filter(function(s){ return s.status==='pending'; }).length;
   if(kind==='out' && state.phase!=='morning' && open && !confirm('נשארו עוד '+open+' עצירות פתוחות. לצאת מהעבודה בכל זאת?')) return;
-  var at=Date.now(), item={kind:kind, at:at, cid:'d'+at.toString(36)+Math.random().toString(36).slice(2,10)}, c=clockState();
+  var at=Date.now(), item={kind:kind, at:at, cid:'d'+at.toString(36)+Math.random().toString(36).slice(2,10), hold:at+9500}, c=clockState();
+  clkEdit(function(Q){ return Q.concat([item]); });
   c.state=kind; if(kind==='in'){ if(!c.inAt) c.inAt=at; } else c.outAt=at; lsSet(CLK_LS,c);
   toast(kind==='in'?'✓ נכנסת לעבודה — '+clkHm(at):'✓ יצאת מהעבודה — '+clkHm(at)); render();
-  clkWait++; var put=function(){ var Q=lsGet(CLKQ_LS,[]); Q.push(item); lsSet(CLKQ_LS,Q); clkWait=Math.max(0,clkWait-1); flushClock(); }, done=false, once=function(){ if(done) return; done=true; put(); };
-  try{ if(navigator.geolocation) navigator.geolocation.getCurrentPosition(function(p){ item.lat=p.coords.latitude; item.lon=p.coords.longitude; item.acc=Math.round(p.coords.accuracy); once(); }, once, {enableHighAccuracy:true, timeout:8000, maximumAge:60000}); else once(); }catch(e){ once(); }
-  setTimeout(once, 9000); }
-async function flushClock(){ if(clkBusy || typeof bot==='undefined' || !BOT_API || bot.status!=='active') return; clkBusy=true; var before=JSON.stringify(clockState())+lsGet(CLKQ_LS,[]).length;
-  try{ var Q=lsGet(CLKQ_LS,[]); while(Q.length){ var r=await botFetch('/api/clock',{method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify(Q[0])}).catch(function(){ return null; });
+  clkWait++; var done=false, once=function(p){ if(done) return; done=true; clkWait=Math.max(0,clkWait-1);
+    clkEdit(function(Q){ return Q.map(function(x){ if(x.cid!==item.cid) return x; x=Object.assign({},x); delete x.hold; if(p){ x.lat=p.latitude; x.lon=p.longitude; x.acc=Math.round(p.accuracy); } return x; }); }); flushClock(); };
+  try{ if(navigator.geolocation) navigator.geolocation.getCurrentPosition(function(p){ once(p.coords); }, function(){ once(); }, {enableHighAccuracy:true, timeout:8000, maximumAge:60000}); else once(); }catch(e){ once(); }
+  setTimeout(function(){ once(); }, 9000); }
+async function flushClock(){ if(clkBusy || typeof bot==='undefined' || !BOT_API || bot.status!=='active') return; clkBusy=true; var again=false, seen=function(){ return JSON.stringify(clockState())+lsGet(CLKQ_LS,[]).length; }, before=seen();
+  try{ for(;;){ var x=lsGet(CLKQ_LS,[]).filter(function(y){ return !clkHeld(y); })[0]; if(!x) break; var b=Object.assign({},x); delete b.hold;
+      var r=await botFetch('/api/clock',{method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify(b)}).catch(function(){ return null; });
       if(!r || r.status>=500 || r.status===401 || r.status===403 || r.status===429) break;
-      if(r.status===400){ var e=await r.json().catch(function(){ return {}; }); if(e && e.error==='too old') toast('⚠ החתמה מ־'+new Date(Q[0].at).toLocaleDateString('he-IL',{day:'2-digit',month:'2-digit'})+' לא נקלטה (עברה יממה בלי קליטה). בקש מהמשרד לתקן.'); }
-      Q.shift(); lsSet(CLKQ_LS,Q); }   /* only a 400 (a tap it can never take) is dropped; no connection — kept (as in the technician's, Jarvis #333) */
-    if(!Q.length && !clkWait){ var g=await botFetch('/api/clock').catch(function(){ return null; }); if(g && g.ok){ var j=await g.json(), ins=j.rows.filter(function(x){ return x.kind==='in'; }), outs=j.rows.filter(function(x){ return x.kind==='out'; });
-      lsSet(CLK_LS,{day:j.today, state:j.state, inAt:ins.length?Math.min.apply(null,ins.map(function(x){ return x.at; })):null, outAt:outs.length?Math.max.apply(null,outs.map(function(x){ return x.at; })):null}); } }
+      if(r.status===400){ var e=await r.json().catch(function(){ return {}; }); if(e && e.error==='too old') toast('⚠ החתמה מ־'+new Date(x.at).toLocaleDateString('he-IL',{day:'2-digit',month:'2-digit'})+' לא נקלטה (עברה יממה בלי קליטה). בקש מהמשרד לתקן.'); }
+      clkEdit(function(Q){ return Q.filter(function(y){ return y.cid!==x.cid; }); });   /* only a 400 (a tap it can never take) is dropped; no connection — kept (Jarvis, #333) */
+      if(lsGet(CLKQ_LS,[]).some(function(y){ return y.cid===x.cid; })) break; }   /* the phone did not write: not the same one for ever */
+    var L=lsGet(CLKQ_LS,[]); clearTimeout(clkTimer);
+    if(!clkWait && L.some(clkHeld)) clkTimer=setTimeout(flushClock, 9600);   /* the app was opened again before the place came: it goes without it */
+    if(!L.length && !clkWait){ var g=await botFetch('/api/clock').catch(function(){ return null; }); if(g && g.ok){ var j=await g.json(), ins=j.rows.filter(function(x){ return x.kind==='in'; }), outs=j.rows.filter(function(x){ return x.kind==='out'; });
+      if(clkWait || lsGet(CLKQ_LS,[]).length) again=true;   /* he tapped while the answer was on its way: it is of before */
+      else lsSet(CLK_LS,{day:j.today, state:j.state, inAt:ins.length?Math.min.apply(null,ins.map(function(x){ return x.at; })):null, outAt:outs.length?Math.max.apply(null,outs.map(function(x){ return x.at; })):null}); } }
   }catch(e){}finally{ clkBusy=false; }
-  if(JSON.stringify(clockState())+lsGet(CLKQ_LS,[]).length!==before) redraw(); }   /* only when something changed */
+  if(seen()!==before) redraw();   /* only when something changed */
+  if(again) flushClock(); }
 window.addEventListener('online', function(){ flushClock(); }); setTimeout(flushClock, 2500);
 function viewEmpty(){
   return '<main><div class="hero"><span class="eyebrow">בוקר</span><h1>בוקר טוב</h1></div>'+clockCard()+
@@ -2559,7 +2662,7 @@ function viewMorning(){
   var ck=state.check;
   return '<main>'+
   '<div class="hero"><span class="eyebrow">בוקר</span><h1>בוקר טוב'+(firstName()?', '+esc(firstName()):'')+'</h1></div>'+clockCard()+
-  '<section class="card"><div class="sec" style="margin:0"><h3>יומן '+esc(state.journal)+'</h3>'+(state.source==='pdf'?'<span class="tag t-ok">מבש״ן</span>':'<span class="tag t-warn">לדוגמה</span>')+'</div>'+
+  '<section class="card"><div class="sec" style="margin:0"><h3>'+(state.source==='none'?'עוד לא נטען יומן':'יומן '+esc(state.journal))+'</h3>'+(state.source==='pdf'?'<span class="tag t-ok">מבש״ן</span>':state.source==='none'?'':'<span class="tag t-warn">לדוגמה</span>')+'</div>'+
   (ck ? (ck.ok ? '<div class="okbox">✓ נקראו '+ck.count+' הזמנות · '+money(ck.total)+(ck.src==='bashan'?' — ישר מבש״ן':' — תואם לסיכום בתחתית הדוח')+'</div>'
               : '<div class="note">⚠ נקראו '+ck.count+' הזמנות · '+money(ck.total)+(ck.rCount!=null?' · בדוח: '+ck.rCount+' הזמנות · '+money(ck.rTotal):'')+(ck.itemsMissing?' · '+ck.itemsMissing+' הזמנות בלי פריט':'')+'. בדוק מול הדף המודפס.</div>') : '')+
   '<div class="grid2"><div class="kpi"><span class="v num">'+state.stops.length+'</span><span class="k">עצירות</span></div>'+
@@ -2567,7 +2670,7 @@ function viewMorning(){
   '<div class="kpi"><span class="v num">'+q['1']+'</span><span class="k">בלונים 12 ק״ג</span></div>'+
   '<div class="kpi"><span class="v num">'+q['2']+'</span><span class="k">בלונים 48 ק״ג'+(other?' · +'+other+' אחר':'')+'</span></div></div>'+
   (state.source==='pdf' ? '' : (bashanOn()?'<button class="btn btn-accent" type="button" id="bshLoad">📥 טען יומן מבש״ן</button>':'')+'<label class="filebtn big">📄 ייבוא יומן מבש״ן (PDF)<input type="file" id="imp" accept=".pdf,application/pdf"></label>')+
-  '<p class="hint">בוחרים את ה־PDF של ״דוח הזמנות לפי יומן״. הקובץ נקרא בטלפון ולא נשלח לשום מקום. יומן ראשון מחליף את הדוגמה; ״הוסף יומן״ מצרף עוד יומן לאותו יום.</p>'+
+  '<p class="hint">בוחרים את ה־PDF של ״דוח הזמנות לפי יומן״. הקובץ נקרא בטלפון ולא נשלח לשום מקום. '+(state.source==='none'?'מה שכבר הוספת נשאר בסבב גם אחרי שהיומן נטען.':'יומן ראשון מחליף את הדוגמה; ״הוסף יומן״ מצרף עוד יומן לאותו יום.')+'</p>'+
   pdfHint()+'</section>'+botCard()+journalsCard()+
   (warn.length?'<section class="card"><div class="sec" style="margin:0"><h3>לבדוק לפני יציאה</h3><span class="tag t-warn num">'+warn.length+'</span></div><div class="list">'+
     warn.map(function(s){ var why=[]; if(s.block) why.push('⛔ '+s.block.text); if(s.goneBashan && s.status==='pending') why.push('⚠ כבר לא ביומן בבש״ן — לברר עם המשרד'); if(mode(s)==='verify') why.push(/שולם/.test(s.note||'')?'״שולם״ בהערה':'לא מסומן כשולם'); if(s.cityGuess) why.push('אין יישוב ביומן — הונח '+s.city); if(/פיקטיבית/.test(s.note||'')) why.push('הזמנה פיקטיבית');
@@ -2601,7 +2704,7 @@ function viewRoute(){
   } else {
     var cpt=ptOf(c), cpk=parkOf(c), mp=memPhotos[c.cust], cts=contacts(c), mob=cts.filter(function(x){ return /^05/.test(x.num); })[0];
     out+='<section class="card next" aria-label="העצירה הבאה">'+
-      '<span class="eyebrow">העצירה הבאה · '+(d.length+1)+' מתוך '+state.stops.length+(c.hot?' · הזמנה חמה':'')+(c.id && !c.hot?' · הזמנה '+esc(c.id):'')+'</span>'+
+      '<span class="eyebrow">העצירה הבאה · '+(d.length+1)+' מתוך '+state.stops.length+(c.hot?' · הזמנה חמה':'')+(ordNo(c)?' · '+(c.hot?'מס׳ ':'הזמנה ')+esc(ordNo(c)):'')+'</span>'+
       '<div class="name">'+esc(c.name)+(c.point?' <span class="tag t-info">📍 '+esc(c.point)+'</span>':'')+'</div>'+
       (custNo(c)||c.fromJournal ? '<div class="custline num">'+(custNo(c)?'צרכן <b>'+esc(custNo(c))+'</b>'+bcBtn(c)+custWarn(c):'')+(c.fromJournal?' · <span class="tag t-warn">מיומן '+esc(c.fromJournal)+'</span>':'')+'</div>' : '')+
       '<div class="addr">'+esc(addr(c))+'<span class="city">'+esc(c.city)+(c.cityGuess?' ?':'')+(c.hood?' · '+esc(c.hood):'')+'</span></div>'+signHtml(c)+
@@ -2731,7 +2834,7 @@ function todayStr(){ return dateStr(new Date()); }
 /* FEEDBACK #51: the work day is the day of the FIRST thing done in it — a delivery, a count, a facility stop, a task.
    Not the day the journal was loaded or the route was ordered: the office sends tomorrow's journal in the evening and
    the driver often orders it right away, and then the report of 01/10 came out as 30/09. */
-function touchDay(){ if(state.firstAt) return; state.firstAt=Date.now(); state.day=todayStr(); }
+function touchDay(){ if(!state.driver && bot.name) state.driver=bot.name; if(state.firstAt) return; state.firstAt=Date.now(); state.day=todayStr(); }
 function dayOf(){ return state.day||state.date; }
 function withDay(D, ph, fn){ var ks=state, kp=photos; state=D; photos=ph||{}; try{ return fn(); } finally { state=ks; photos=kp; } }
 function lastClose(){ try{ return JSON.parse(localStorage.getItem('gazgal-last-close')||'null'); }catch(e){ return null; } }
@@ -2741,7 +2844,9 @@ function payBucket(s){ if(s.result && s.result.paidWith){ var pw=byId(s.result.p
 function bucketOf(m){ return m==='cash'?'cash':m==='cheque'?'cheque':'rcpt'; }
 function isoOf(d){ var m=/^(\d\d)\/(\d\d)\/(\d{4})$/.exec(d||''); return m ? m[3]+'-'+m[2]+'-'+m[1] : new Date().toISOString().slice(0,10); }
 function weekday(d){ var m=/^(\d\d)\/(\d\d)\/(\d{4})$/.exec(d||''); return m ? WEEKDAY[new Date(+m[3],+m[2]-1,+m[1]).getDay()] : ''; }
-function journalNos(){ return state.journals.length ? state.journals.map(function(j){ return j.no; }) : [state.journal]; }
+function journalNos(){ return state.journals.length ? state.journals.map(function(j){ return j.no; }) : state.journal ? [state.journal] : []; }
+/* a day that had no journal (#779) says so, and not "יומן" with nothing after it */
+function jrWord(nos){ nos=(nos||[]).filter(Boolean); return nos.length ? 'יומן '+nos.join(' + ') : 'בלי יומן'; }
 function idMs(x){ return +String(x && x.id || '').replace(/\D/g,'') || 0; }   /* counts and facility stops carry Date.now() in their id */
 /* what one warehouse / facility stop changed on the truck */
 function moveOf(f){ var m=f.mv||{}, g=function(k,sz){ return (m[k]||{})[sz]||0; };
@@ -2817,12 +2922,14 @@ function report(){
         seg={v:cp(cnt.v), t:idMs(cnt), dt:idMs(cnt), plate:cnt.plate||sw.truck}; } });
     exp=run(seg, Infinity);
   }
-  var nos=journalNos(), groups=nos.map(function(no){ return {no:no, stops:[]}; }), other={};
+  var nos=journalNos(); if(!nos.length) nos=[''];
+  var groups=nos.map(function(no){ return {no:no, stops:[]}; }), other={};
   state.stops.forEach(function(s){
     if(s.fromJournal){ if(!s.splitOf) (other[s.fromJournal]=other[s.fromJournal]||[]).push(mergedStop(s)); return; }
     if(s.splitOf && byId(s.splitOf)) return;
     var g=groups.filter(function(x){ return x.no===(s.journal||nos[0]); })[0]||groups[0]; g.stops.push(mergedStop(s)); });
   Object.keys(other).forEach(function(no){ groups.push({no:no, from:true, stops:other[no]}); });
+  if(!groups[0].no && !groups[0].stops.length && groups.length>1) groups.shift();
   groups.forEach(function(g){ g.stops.sort(function(a,b){ return (a.row||999)-(b.row||999); }); });
   return { del:del, fail:fail, by:by, q:q, e:e, pb:pb, amg:amg, kits:kits, loan:loan, loans:loans, t:cashTotals(), open:open, opening:opening, legs:legs, fromExit:byTruck || (!prev && !!open), mm:mm, eve:eve, exp:exp, prev:prev, fac:fac, groups:groups,
     LBL:{collect:'באספקה (נגבה בשטח)', paid:'שולם מראש', credit:'אשראי / הוראת קבע'},
@@ -2831,13 +2938,13 @@ function report(){
 }
 function reportText(R){
   var L=[];
-  L.push('דוח סגירה — יומן '+journalNos().join(' + ')+(dayOf()?' · '+dayOf():''));
+  L.push('דוח סגירה — '+jrWord(journalNos())+(dayOf()?' · '+dayOf():''));
   L.push('נהג: '+state.driver);
   L.push('');
   L.push('סופקו '+R.del.length+' מתוך '+state.stops.length+' · 12 ק״ג: '+R.q[1]+' · 48 ק״ג: '+R.q[2]+(R.amg['5']?' · אמגזית 5: '+R.amg['5']:'')+(R.amg['2.5']?' · אמגזית 2.5: '+R.amg['2.5']:''));
   if(R.mm) L.push('בבוקר במתקן (לפי ספירת היציאה, משאית '+state.truck+'): '+moveWords(R.mm));
   L.push('לפי תשלום (12/48): מזומן '+R.pb.cash[1]+'/'+R.pb.cash[2]+' · שיקים '+R.pb.cheque[1]+'/'+R.pb.cheque[2]+' · קבלות '+R.pb.rcpt[1]+'/'+R.pb.rcpt[2]);
-  if(R.groups.length>1) R.groups.forEach(function(g){ var d=g.stops.filter(function(s){ return s.status==='delivered'; }).length; L.push('• '+(g.from?'מיומן '+g.no+' (למשוך)':'יומן '+g.no)+': '+d+'/'+g.stops.length+' סופקו'); });
+  if(R.groups.length>1) R.groups.forEach(function(g){ var d=g.stops.filter(function(s){ return s.status==='delivered'; }).length; L.push('• '+(g.from?'מיומן '+g.no+' (למשוך)':jrWord([g.no]))+': '+d+'/'+g.stops.length+' סופקו'); });
   L.push('');
   L.push('קופה למסירה: '+money(R.t.cash+R.t.cheque)+' (מזומן '+money(R.t.cash)+' · צ׳קים '+money(R.t.cheque)+' ב־'+R.t.nq+' צ׳קים)');
   R.del.filter(function(s){ return s.result.payment.method==='cheque'; }).forEach(function(s){ L.push('  • צ׳ק — '+s.name+' · '+money(s.result.payment.amount)+' · '+payDetail(s).replace(/^צ׳ק ?/,'')); });
@@ -2894,7 +3001,7 @@ function n2(v){ return v==null ? '' : String(v); }
 function docHead(title){
   /* the logo and the title together, so the line of details beside them keeps its room (Jarvis, #171) */
   return '<div class="hdr"><div style="display:flex;align-items:center;gap:10px"><img src="'+GAZGAL_LOGO+'" alt="גזגל" style="height:40px;width:auto;display:block"><h1>'+esc(title)+'</h1></div><div class="f">שם הנהג: <b>'+esc(state.driver)+'</b></div><div class="f">יום: <b>'+esc(weekday(dayOf()))+'</b></div>'+
-    '<div class="f">תאריך: <b>'+esc(dayOf())+'</b></div><div class="f">יומן: <b>'+esc(journalNos().join(' + '))+'</b></div>'+(state.truck?'<div class="f">משאית: <b>'+esc(state.truck)+'</b></div>':'')+'</div>';
+    '<div class="f">תאריך: <b>'+esc(dayOf())+'</b></div><div class="f">יומן: <b>'+esc(journalNos().join(' + ')||'בלי יומן')+'</b></div>'+(state.truck?'<div class="f">משאית: <b>'+esc(state.truck)+'</b></div>':'')+'</div>';
 }
 function pair(label,a,b,strong){ return '<tr><td class="lbl2">'+label+'</td><td class="num'+(strong?' big2':'')+'">'+n2(a)+'</td><td class="num'+(strong?' big2':'')+'">'+n2(b)+'</td></tr>'; }
 function pairHead(){ return '<tr><td class="lbl2"></td><th>12 ק״ג</th><th>48 ק״ג</th></tr>'; }
@@ -2934,7 +3041,7 @@ function docHtml(){
   var rows='';
   R.groups.forEach(function(g){
     var d=g.stops.filter(function(s){ return s.status==='delivered'; }).length;
-    rows+='<tr class="grp"><td colspan="13">'+(g.from ? 'הזמנות מיומן '+esc(g.no)+' של נהג אחר — למשוך ליומן '+esc(state.journal) : 'יומן '+esc(g.no))+' · '+d+' מתוך '+g.stops.length+' סופקו</td></tr>';
+    rows+='<tr class="grp"><td colspan="13">'+(g.from ? 'הזמנות מיומן '+esc(g.no)+' של נהג אחר'+(state.journal?' — למשוך ליומן '+esc(state.journal):'') : g.no ? 'יומן '+esc(g.no) : 'הזמנות בלי יומן')+' · '+d+' מתוך '+g.stops.length+' סופקו</td></tr>';
     annexOrder(g.stops).forEach(function(s){ rows+=orderRow(s); });
   });
   var p2='<div class="paper flow">'+docHead('נספח — פירוט הזמנות')+
@@ -2963,7 +3070,7 @@ function orderRow(s){
   if(dl && payGap(s)) pay+='<div class="chg"><b>'+esc(gapText(s))+'</b></div>';
   if(dl && r.disc) pay+='<div class="chg"><b>'+esc(discText(r.disc))+'</b></div>';
   if(dl && payForText(py)) pay+='<div>על: '+esc(payForText(py))+'</div>';
-  var note=[s.freeDn?'תעודת משלוח בלי הזמנה':s.hot?'הזמנה חמה':'', s.reqId?(s.okBy?'הזמנה מהשטח — אושרה ע״י '+s.okBy:s.needsOk?'הזמנה מהשטח — לא אושרה':'הזמנה מהשטח'):'', s.fromJournal?'למשוך מיומן '+s.fromJournal:'', s.splitNote||'', s.status==='failed'?r.reason+(r.safety?': '+r.safety:'')+(r.text?' — '+r.text:''):'', extra.join(' · '),
+  var note=[s.freeDn?'תעודת משלוח בלי הזמנה':s.hot?'הזמנה חמה':'', s.reqId?(s.okBy?'הזמנה מהשטח — אושרה ע״י '+s.okBy:s.needsOk?'הזמנה מהשטח — לא אושרה':'הזמנה מהשטח'):'', s.amtBy?sumWords(s):'', s.fromJournal?'למשוך מיומן '+s.fromJournal:'', s.splitNote||'', s.status==='failed'?r.reason+(r.safety?': '+r.safety:'')+(r.text?' — '+r.text:''):'', extra.join(' · '),
     s.kind==='task' ? '🛠 מטלה: '+(s.task||'')+(s.fake?' — הזמנה פיקטיבית, לא סופק גז':'')+(dl && r.done?' · בוצע: '+r.done:'') : '',
     dl && r.loan && (r.loan[1]||r.loan[2]) ? 'החזיר מושאלים (פיקדון): '+[1,2].filter(function(k){ return r.loan[k]; }).map(function(k){ return r.loan[k]+'×'+(k===1?'12':'48'); }).join(', ') : '',
     dl && s.dn ? '🧾 ת״מ '+dnNo(s.dn.no)+(s.dn.signed?' — נחתמה':' — לא נחתמה (לא בבית)') : '', (s.dnVoid||[]).length ? 'ת״מ '+s.dnVoid.map(dnNo).join(', ')+' בוטלה' : '', s.officeNote||''].filter(Boolean).join(' · ');
@@ -3040,7 +3147,7 @@ function paginate(root){
 /* ---------- screens ---------- */
 var docRec=null;       /* null = today's report; otherwise a closed day from the archive */
 function viewDoc(){
-  return '<main><div class="hero"><span class="eyebrow">'+(docRec?'דוח סגור':'דוח לפקידה')+'</span><h1>'+(docRec?esc(docRec.date)+' · יומן '+esc(docRec.journals.join(' + ')):'דוח נהג יומי')+'</h1></div>'+
+  return '<main><div class="hero"><span class="eyebrow">'+(docRec?'דוח סגור':'דוח לפקידה')+'</span><h1>'+(docRec?esc(docRec.date)+' · '+esc(jrWord(docRec.journals)):'דוח נהג יומי')+'</h1></div>'+
     '<div class="grid2"><button class="btn btn-accent btn-sm" type="button" id="sharePdf">📤 שתף PDF</button><button class="btn btn-ghost btn-sm" type="button" id="printDoc">🖨️ הדפס</button></div>'+
     '<button class="btn btn-ghost btn-sm" type="button" id="savePdf">⬇ שמור PDF בטלפון</button>'+
     '<a class="btn btn-ghost btn-sm linkbtn" id="waOffice" href="#" target="_blank" rel="noopener">💬 סיכום בטקסט לוואטסאפ של המשרד</a>'+
@@ -3089,11 +3196,16 @@ function printPages(){
   return pr;
 }
 /* the printable pages as a PDF — rec = a day from the archive, or null for today */
-async function pdfBlob(rec){
-  var keep=docRec; docRec=rec;
+/* one at a time: all of them are drawn in the same place outside the screen. A note that went up while the report was being made took its pages (#765) */
+var pdfLine=Promise.resolve();
+function pdfTurn(fn){ var p=pdfLine.then(fn); pdfLine=p.catch(function(){}); return p; }
+function pdfBlob(rec){ return pdfTurn(function(){ return makePdf(rec); }); }
+async function makePdf(rec){
+  var pr=null;
   try{
     await pdfLibs();
-    var pr=printPages(); pr.style.cssText='display:block;position:fixed;top:0;left:-10000px;width:794px';
+    var keep=docRec; docRec=rec; try{ pr=printPages(); } finally { docRec=keep; }   /* only while the pages are written: a tap on the screen meanwhile sees its own */
+    pr.style.cssText='display:block;position:fixed;top:0;left:-10000px;width:794px';
     var pdf=new window.jspdf.jsPDF({unit:'mm', format:'a4', compress:true}), pages=pr.querySelectorAll('.paper');
     for(var i=0;i<pages.length;i++){
       var cv=await window.html2canvas(pages[i],{scale:2, backgroundColor:'#ffffff', logging:false});
@@ -3101,9 +3213,9 @@ async function pdfBlob(rec){
       pdf.addImage(cv.toDataURL('image/jpeg',0.85),'JPEG',0,0,210,297);
     }
     return pdf.output('blob');
-  } finally { docRec=keep; if(pr){ pr.style.cssText=''; pr.innerHTML=''; } }
+  } finally { if(pr){ pr.style.cssText=''; pr.innerHTML=''; } }
 }
-function pdfName(rec){ var D=rec?rec.day:state; return 'דוח-נהג-'+isoOf(D.day||D.date)+'-יומן-'+(D.journal||'')+'.pdf'; }
+function pdfName(rec){ var D=rec?rec.day:state; return 'דוח-נהג-'+isoOf(D.day||D.date)+(D.journal ? '-יומן-'+D.journal : '-בלי-יומן')+'.pdf'; }
 async function savePdf(){
   var btn=document.getElementById('savePdf'); btn.disabled=true; btn.textContent='מכין PDF…';
   try{ fileSave(new File([await pdfBlob(docRec)], pdfName(docRec), {type:'application/pdf'}), 'נשמר בטלפון — בתיקיית ההורדות'); }
@@ -3171,18 +3283,18 @@ function prevCard(R){
     '<p class="hint">״סה״כ מיכלים״ = מלאים + ריקים על המשאית, כמו בשורה ״יתרות מיכלים ריקים״ בטופס.</p></section>';
 }
 function backupCard(){
-  var st=lsGet('gazgal-stand-dirty',[]).length, pl=placesDirty().length, dn=state.stops.filter(function(s){ return s.dn && s.dn.no && !s.dn.up; }).length;
-  var wait=st+pl+dn;
+  var st=lsGet('gazgal-stand-dirty',[]).length, pl=placesDirty().length, dn=state.stops.filter(noteWaits).length, sf=state.stops.filter(safeWaits).length;
+  var wait=st+pl+dn+sf+waitLate;
   return '<section class="card"><h3>☁️ גיבוי בשרת</h3>'+
-    (wait ? '<p>⏳ ממתינים לעלות: '+[st?st+' תמונות עמדה':'', pl?pl+' מיקומי חנייה':'', dn?dn+' תעודות משלוח':''].filter(Boolean).join(' · ')+'</p><p class="hint">עולים לבד כשיש קליטה.</p><button type="button" class="btn btn-ghost btn-sm" id="backupNow">העלה עכשיו</button>'
+    (wait ? '<p>⏳ ממתינים לעלות: '+[st?st+' תמונות עמדה':'', pl?pl+' מיקומי חנייה':'', dn?dn+' תעודות משלוח':'', sf?sf+' דיווחי בטיחות':'', waitLate?waitLate+' תעודות ודיווחים מימים שנסגרו':''].filter(Boolean).join(' · ')+'</p><p class="hint">עולים לבד כשיש קליטה.</p><button type="button" class="btn btn-ghost btn-sm" id="backupNow">העלה עכשיו</button>'
       : '<p style="margin:0">✓ כל תמונות העמדות, מיקומי החנייה ותעודות המשלוח שמורים בשרת — גם אם הטלפון נתקע או מוחלף.</p>')+'</section>'; }
 function dnListCard(){ var L=state.stops.filter(function(s){ return s.dn && s.dn.no; }); if(!L.length) return '';
   return '<section class="card"><h3>🧾 תעודות המשלוח של היום ('+L.length+')</h3><div class="list">'+L.map(function(s){
     return '<button type="button" class="li" data-sheet="dn" data-preset="'+esc(s.id)+'"><span class="n num">'+dnNo(s.dn.no)+'</span><div><div class="t">'+esc(s.name)+'</div><div class="s">'+
-      (s.dn.signed?'✍️ נחתמה':'🏠 בלי חתימה')+' · '+(s.dn.up?'📤 במשרד':(bot.status==='active'?'⏳ נשלחת למשרד':'לא מחובר למשרד'))+'</div></div></button>'; }).join('')+'</div></section>'; }
+      (s.dn.signed?'✍️ נחתמה':'🏠 בלי חתימה')+' · '+(s.dn.up?'📤 במשרד':s.dn.bad?'⚠ המשרד לא קלט — לשלוח ביד':(bot.status==='active'?'⏳ נשלחת למשרד':'לא מחובר למשרד'))+'</div></div></button>'; }).join('')+'</div></section>'; }
 function viewEnd(){
   var R=report();
-  return '<main><div class="hero"><span class="eyebrow">סוף יום</span><h1>סגירת יומן '+esc(journalNos().join(' + '))+'</h1></div>'+clockCard()+backupCard()+dnListCard()+
+  return '<main><div class="hero"><span class="eyebrow">סוף יום</span><h1>'+(journalNos().length ? 'סגירת '+esc(jrWord(journalNos())) : 'סגירת היום')+'</h1></div>'+clockCard()+backupCard()+dnListCard()+
   (R.openStops.length?'<div class="note">נשארו '+R.openStops.length+' עצירות פתוחות. אפשר לסגור בכל זאת, והן יופיעו בדוח כ״לא טופלו״.</div>':'')+
   prevCard(R)+
   '<section class="card"><div class="sec" style="margin:0"><h3>ספירת סוף יום — המשאית</h3>'+(R.eve?'<span class="tag t-ok num">'+esc(R.eve.time)+'</span>':'')+'</div>'+
@@ -3200,7 +3312,7 @@ function viewEnd(){
     '<div class="field"><label for="hoNq">כמה צ׳קים</label><input class="inp num" id="hoNq" inputmode="numeric" autocomplete="off" value="'+(state.handover.nq==null?'':state.handover.nq)+'" placeholder="'+R.t.nq+'"></div></div>'+
     '<div id="hoMsg">'+hoMsg(R)+'</div>'+
     '<div class="field" id="hoNoteBox"'+(hoGap(R)?'':' hidden')+'><label for="hoNote">הסבר לפער (חובה)</label><textarea class="inp" id="hoNote" placeholder="למשל: 50 ₪ עודף מלקוח X נשארו אצלי">'+esc(state.handover.note||'')+'</textarea></div></div>'+
-  (R.groups.length>1?'<div>'+R.groups.map(function(g){ var d=g.stops.filter(function(s){ return s.status==='delivered'; }).length; return '<span class="tag t-info num" style="margin-inline-end:6px">'+(g.from?'מיומן '+esc(g.no):'יומן '+esc(g.no))+' · '+d+'/'+g.stops.length+'</span>'; }).join('')+'</div>':'')+
+  (R.groups.length>1?'<div>'+R.groups.map(function(g){ var d=g.stops.filter(function(s){ return s.status==='delivered'; }).length; return '<span class="tag t-info num" style="margin-inline-end:6px">'+(g.from?'מיומן '+esc(g.no):esc(jrWord([g.no])))+' · '+d+'/'+g.stops.length+'</span>'; }).join('')+'</div>':'')+
   '<div><b>התאמת מלאי — המשאית</b>'+legsHtml(R)+
   (R.exp && R.eve
     ? '<div class="tbl"><table><tbody>'+CF.map(function(f){ return '<tr><td>'+f.d+' ('+f.l+')</td><td class="v">'+cmp(R.exp[f.k], R.eve.v[f.k]||0)+'</td></tr>'; }).join('')+'</tbody></table></div>'+
@@ -3210,21 +3322,30 @@ function viewEnd(){
   '<div class="field"><label for="dayNote">הערות נוספות לדוח</label><textarea class="inp" id="dayNote" placeholder="נכנס ל״הערות נוספות״ בטופס">'+esc(state.dayNote||'')+'</textarea></div>'+
   '</section>'+
   '<button class="btn btn-accent" type="button" data-view="doc">📄 הדוח לפקידה — PDF / הדפסה</button>'+
-  (state.source==='pdf'?'<button class="btn btn-ok" style="margin-top:22px" type="button" data-sheet="close">🔒 סגור יום ושמור בארכיון</button>':'<button class="btn btn-ghost btn-sm" style="margin-top:22px" type="button" data-sheet="close">התחל יום חדש</button>')+
+  (realDay()?'<button class="btn btn-ok" style="margin-top:22px" type="button" data-sheet="close">🔒 סגור יום ושמור בארכיון</button>':state.source==='none'?'<p class="hint" style="margin-top:22px">אין עדיין הזמנות ביום הזה, אז אין מה לסגור.</p>':'<button class="btn btn-ghost btn-sm" style="margin-top:22px" type="button" data-sheet="close">התחל יום חדש</button>')+
   '<button class="btn btn-ghost btn-sm" type="button" data-view="history">📚 דוחות קודמים</button>'+
   '</main>';
 }
 
 /* ---------- closing the day into the archive (on the phone, 90 days) ---------- */
 function dayIndex(){ return idbGet('kv','dayIndex').then(function(x){ return x||[]; }); }
+/* the day's place in the archive, and its report's in the office: the date and the journal. With no journal, or one read as "—" (the office refused such an address), the time it
+   began. A second round of the same journal on the same day does not take the place of the first (#779) */
+async function dayId(){
+  var at=(state.firstAt||Date.now()).toString(36), jn=String(state.journal||'').replace(/[^\w-]/g,''), id=isoOf(dayOf())+'-'+(jn||'x'+at), was=jn ? await idbGet('days', id) : null;
+  return was && was.day && was.day.firstAt && state.firstAt && was.day.firstAt!==state.firstAt ? id+'-'+at : id;
+}
 async function closeDay(){
   payRows=null;
+  if(!photosRead) await loadPhotos();   /* a cheque's picture and a signature belong to the day's file: read before it is written */
+  handWords();
   var mem=state.memory, start=state.start;
-  if(state.source==='pdf'){
-    var R=report(), id=isoOf(dayOf())+'-'+state.journal;
+  if(realDay()){
+    if(!state.driver) state.driver=bot.name||'';
+    var id=await dayId(), R=report();
     var snap=JSON.parse(JSON.stringify(state)); delete snap.memory; (snap.stops||[]).forEach(function(x){ if(x.gs) delete x.pt; }); snap.prevEve=R.prev||null; snap.closedAt=new Date().toISOString();
     var ph={}; Object.keys(photos).forEach(function(k){ ph[k]=photos[k]; });
-    var summ={id:id, iso:isoOf(dayOf()), date:dayOf(), journals:journalNos(), driver:state.driver, del:R.del.length, n:state.stops.length, cash:R.t.cash, cheque:R.t.cheque, closedAt:snap.closedAt};
+    var summ={id:id, iso:isoOf(dayOf()), date:dayOf(), journals:journalNos(), driver:state.driver, del:R.del.length, n:state.stops.length, cash:R.t.cash, cheque:R.t.cheque, closedAt:snap.closedAt, first:state.firstAt||0, wait:lateCount(snap)};
     await idbPut('days', id, {id:id, date:dayOf(), journals:summ.journals, day:snap, photos:ph});
     var cut=new Date(Date.now()-KEEP_DAYS*864e5).toISOString().slice(0,10), old=[];
     await idbEdit('kv','dayIndex',function(l){ l=(l||[]).filter(function(x){ return x.id!==id; }).concat([summ]); old=l.filter(function(x){ return x.iso<cut; });
@@ -3238,8 +3359,10 @@ async function closeDay(){
   }
   state=migrate(fresh()); state.memory=mem; state.start=start; clearPhotos(); save();
   try{ localStorage.removeItem(BC_LS); }catch(e){}   /* 👤 the day's Bashan cards go with the day (Q4) */
-  sendLive(true); setTimeout(flushOutbox, 1500);
+  sendLive(true); setTimeout(afterClose, 1500);
 }
+/* the report after a copy that is still on its way: once the report is there the server lets go of the copy of that round (#782) */
+function afterClose(){ Promise.resolve(backRun).then(function(){ flushOutbox(); flushLate(); flushAcks(); }); }
 function viewHistory(){
   return '<main><div class="hero"><span class="eyebrow">ארכיון · '+KEEP_DAYS+' יום אחרונים</span><h1>דוחות קודמים</h1></div>'+
     '<div id="histList"><div class="loading"><div class="spin"></div>טוען…</div></div>'+
@@ -3248,25 +3371,42 @@ function viewHistory(){
 function fillHistory(){
   var box=document.getElementById('histList'); if(!box) return;
   dayIndex().then(function(idx){
-    var cloud=BOT_API && bot.status==='active' ? '<button class="btn btn-ghost btn-sm" type="button" id="restoreArchive">☁ שחזר דוחות מהשרת (טלפון חדש)</button>' : '';
+    var cloud=BOT_API && bot.status==='active' ? '<button class="btn btn-ghost btn-sm" type="button" id="restoreArchive" style="width:100%;margin-top:14px">☁ שחזר דוחות מהשרת (טלפון חדש)</button>' : '';
     if(!idx.length){ box.innerHTML='<p class="muted center">עוד אין ימים סגורים. בסוף היום לוחצים ״סגור יום״ והדוח נשמר כאן.</p>'+cloud; return; }
     box.innerHTML='<div class="list">'+idx.map(function(x){
       return '<button type="button" class="li" data-openday="'+esc(x.id)+'"><span class="n">📄</span><div class="hist"><div class="t">'+esc(weekday(x.date))+' · '+esc(x.date)+'</div><span class="tag t-ok num">'+x.del+'/'+x.n+'</span>'+
-        '<div class="s">יומן '+esc(x.journals.join(' + '))+' · '+(x.sent?'☁ במשרד':'⏳ ממתין לקליטה')+'</div><span class="s num">'+money(x.cash+x.cheque)+'</span></div><span></span></button>'; }).join('')+'</div>'+cloud;
+        '<div class="s">'+esc(jrWord(x.journals))+' · '+(x.sent?'☁ במשרד':'⏳ ממתין לקליטה')+(x.wait>0?' · ⏳ '+x.wait+(x.wait>1?' תעודות או דיווחים עוד לא עלו':' תעודה או דיווח עוד לא עלו'):'')+'</div><span class="s num">'+money(x.cash+x.cheque)+'</span></div><span></span></button>'; }).join('')+'</div>'+cloud;
   }).catch(function(){ box.innerHTML='<p class="err">לא הצלחתי לקרוא את הארכיון בטלפון הזה.</p>'; });
 }
+/* #783: "הכול כבר בטלפון" was said also when the reports did not come down. Each one is counted: came, no longer on the server, still missing. What the phone already holds is not touched */
 async function restoreArchive(){
   payRows=null;
-  var btn=document.getElementById('restoreArchive'); if(btn){ btn.disabled=true; btn.textContent='מוריד…'; }
-  try{
-    var j=await (await botFetch('/api/reports')).json(), idx=await dayIndex(), have={}, got=[], n=0; idx.forEach(function(x){ have[x.id]=1; });
-    for(var i=0;i<(j.reports||[]).length;i++){ var r=j.reports[i]; if(have[r.id]) continue;
-      var sr=await botFetch('/api/report/'+encodeURIComponent(r.id)+'/snap'); if(!sr.ok) continue; var day=await sr.json();
-      await idbPut('days', r.id, {id:r.id, date:r.date, journals:r.journals, day:day, photos:{}});
-      got.push({id:r.id, iso:r.iso, date:r.date, journals:r.journals, driver:r.driver, del:r.del, n:r.n, cash:r.cash, cheque:r.cheque, sent:r.created}); n++; }
-    await idbEdit('kv','dayIndex',function(l){ l=l||[]; return l.concat(got.filter(function(g){ return !l.some(function(x){ return x.id===g.id; }); })).sort(function(a,b){ return a.id<b.id?1:-1; }); });
-    toast(n ? '☁ שוחזרו '+n+' דוחות (בלי צילומים)' : 'כל הדוחות שבשרת כבר בטלפון'); fillHistory();
-  }catch(e){ toast('אין חיבור לשרת — נסה שוב'); if(btn){ btn.disabled=false; btn.textContent='☁ שחזר דוחות מהשרת (טלפון חדש)'; } }
+  var btn=document.getElementById('restoreArchive'), say=function(m,ms){ toast(m,ms); if(btn){ btn.disabled=false; btn.textContent='☁ שחזר דוחות מהשרת (טלפון חדש)'; } };
+  if(btn){ btn.disabled=true; btn.textContent='מוריד…'; }
+  var idx=null, list=null, n=0, gone=0, left=0, full=false;
+  try{ idx=await dayIndex(); }catch(e){ say('⚠ לא הצלחתי לקרוא את הארכיון בטלפון הזה, אז לא שיניתי בו כלום. סגור את האפליקציה, פתח ונסה שוב.', 7000); return; }
+  try{ var j=await botFetch('/api/reports'); if(j.ok) list=(await j.json()).reports||[]; }catch(e){}
+  if(!list){ say('אין חיבור לשרת — נסה שוב'); return; }
+  var todo=list.filter(function(r){ return !idx.some(function(x){ return x.id===r.id; }); });
+  for(var i=0;i<todo.length;i++){ var r=todo[i], day=null, st=0;
+    try{
+      var own=await idbGet('days', r.id).catch(function(){ return null; });
+      if(own && own.day) day=own.day;
+      else { try{ var sr=await botFetch('/api/report/'+encodeURIComponent(r.id)+'/snap'); st=sr.status; if(sr.ok) day=await sr.json(); }catch(e){}
+        if(!day || !day.stops){ if(st===404 || st===410){ gone++; continue; } if(!st){ left=todo.length-n-gone; break; } left++; continue; }   /* no reception: the rest waits too */
+        await idbPut('days', r.id, {id:r.id, date:r.date, journals:r.journals||[], day:day, photos:{}}); }
+      var row={id:r.id, iso:r.iso, date:r.date, journals:r.journals||[], driver:r.driver, del:r.del, n:r.n, cash:r.cash, cheque:r.cheque, sent:r.created, closedAt:day.closedAt||'', first:day.firstAt||0, wait:own && own.day ? lateCount(day) : 0};
+      await idbEdit('kv','dayIndex',(function(row){ return function(l){ l=l||[]; return l.some(function(x){ return x.id===row.id; }) ? l : l.concat([row]).sort(function(a,b){ return a.id<b.id?1:-1; }); }; })(row));
+      n++;
+    }catch(e){ full=true; left=todo.length-n-gone; break; }
+  }
+  var came=n ? (n>1 ? 'שוחזרו '+n+' דוחות' : 'שוחזר דוח אחד')+' (בלי צילומים)' : 'לא שוחזר אף דוח', old=gone ? '. '+(gone>1 ? gone+' דוחות ישנים כבר לא שמורים בשרת' : 'דוח ישן אחד כבר לא שמור בשרת') : '';
+  if(!list.length) say('אין בשרת דוחות של הנהג הזה');
+  else if(!todo.length) say('כל הדוחות שבשרת כבר בטלפון');
+  else if(full) say('⚠ '+came+'. הטלפון לא הצליח לשמור עוד '+left+'. לפנות מקום בטלפון ולנסות שוב', 8000);
+  else if(left) say('⚠ '+came+', ועוד '+left+' לא ירדו'+old+'. לחץ שוב כשיש קליטה', 8000);
+  else say('☁ '+came+old, gone ? 6000 : 0);
+  if(n) fillHistory();
 }
 /* UI v2 (#304 שלב 1): line icons for the tab bar — the mockup's style (stroke, no fill), the same set in both apps */
 var UI_ICO=(function(){ var s=function(d){ return '<svg class="ui" viewBox="0 0 24 24" aria-hidden="true">'+d+'</svg>'; };
@@ -3371,7 +3511,7 @@ function restoreDeliver(c){ var f=c.status==='pending' && c.form0, v=f && f.v ||
   put('offNote',v.offNote); put('payFor',v.payFor);
   var iv=el('invReq'); if(iv && f.inv){ iv.checked=true; put('invTo',v.invTo); }
   if(v.discPrice){ put('discPrice',v.discPrice); put('discWhy',v.discWhy); var dd=el('discPrice').closest('details'); if(dd) dd.open=true;
-    var dv=parseFloat(String(v.discPrice).replace(',','.')); draft.disc=isNaN(dv)?null:dv; }   /* the price shown is the discounted one (Jarvis, #273) */
+    var dv=sumOf(v.discPrice); draft.disc=dv===null||dv!==dv?null:dv; }   /* the price shown is the discounted one (Jarvis, #273) */
   if(f.loan && (f.loan[1]||f.loan[2])){ var ld=el('o-l1'); ld=ld && ld.closest('details'); if(ld) ld.open=true; }
   refreshAmt();
   if(f.method){ var pb=document.querySelector('.sheet [data-pay="'+f.method+'"]'); if(pb) pb.click(); }
@@ -3495,7 +3635,7 @@ function openSheet(kind,preset){
     var pk=c, pkp=parkOf(pk);
     html='<h2>'+esc(pk.name)+(pk.point?' · 📍 '+esc(pk.point):'')+'</h2>'+
       '<div class="addr">'+esc(addr(pk))+'<span class="city">'+esc(pk.city)+'</span></div>'+signHtml(pk)+
-      (custNo(pk)?'<div class="custline num" style="margin:0">צרכן <b>'+esc(custNo(pk))+'</b>'+bcBtn(pk)+custWarn(pk)+(pk.id && !pk.hot?' · הזמנה '+esc(pk.id):'')+'</div>':'')+
+      (custNo(pk)||ordNo(pk)?'<div class="custline num" style="margin:0">'+(custNo(pk)?'צרכן <b>'+esc(custNo(pk))+'</b>'+bcBtn(pk)+custWarn(pk):'')+(ordNo(pk)?(custNo(pk)?' · ':'')+'הזמנה '+esc(ordNo(pk)):'')+'</div>':'')+
       badge(pk)+pills(pk)+(pk.note?'<div class="note">📝 '+esc(pk.note)+'</div>':'')+(pkp?'<div class="mem"><b>📍 חנייה</b><span>'+esc(pkp)+'</span></div>':'')+
       actsHtml(pk)+(pk.kind==='task'?'':splitBtn(pk))+taskBtn(pk)+handBtn(pk)+amBtn(pk)+
       '<div class="grid2"><button class="btn btn-accent btn-sm" type="button" data-first="'+esc(pk.id)+'">⤒ עבור עכשיו</button><button class="btn btn-bad btn-sm" type="button" data-urgent="'+esc(pk.id)+'">🚨 דחוף</button></div>'+
@@ -3577,7 +3717,7 @@ function openSheet(kind,preset){
         PAY_FOR.map(function(k){ return '<button type="button" class="chip" data-pfor="'+k+'" aria-pressed="'+(draft.pf.indexOf(k)>=0)+'">'+k+'</button>'; }).join('')+'</div>'+
         '<input class="inp" id="payFor" autocomplete="off" placeholder="פירוט — למשל: חוב מאוגוסט ₪200 (חובה ב״אחר״)"></div>'+
         payBoxes(c)
-      : payer ? '' : '<div class="okbox">'+(noCharge(c)?'📋 ההזמנה הגיעה מבש״ן בלי מחיר (למשל מרכזייה) — לא גובים בשטח. המשרד מחייב.':md==='credit'?'לקוח אשראי — לא גובים בשטח.':md==='standing'?'הוראת קבע — לא גובים בשטח.':c.officePaid?'💳 שולם במשרד'+(c.officePaid.a?' '+money(c.officePaid.a):'')+' ('+esc(c.officePaid.by||'')+') — לא גובים בשטח.':'שולם מראש — לא גובים בשטח.')+'</div>')+
+      : payer ? '' : '<div class="okbox">'+(noCharge(c)?(c.amtBy?'✏️ בהזמנה הזאת הוקלד סכום 0. לא גובים בשטח.':'📋 ההזמנה הגיעה מבש״ן בלי מחיר (למשל מרכזייה) — לא גובים בשטח. המשרד מחייב.'):md==='credit'?'לקוח אשראי — לא גובים בשטח.':md==='standing'?'הוראת קבע — לא גובים בשטח.':c.officePaid?'💳 שולם במשרד'+(c.officePaid.a?' '+money(c.officePaid.a):'')+' ('+esc(c.officePaid.by||'')+') — לא גובים בשטח.':'שולם מראש — לא גובים בשטח.')+'</div>')+
     (payer || md==='paid' ? topHtml(c) : '')+
     geoBlock(c)+
     '<div class="field"><label for="park">הערת חנייה (לא חובה)</label><textarea class="inp" id="park" placeholder="למשל: לחנות ברחוב המקביל, הבלונים מאחורי הבית">'+esc(parkOf(c))+'</textarea></div>'+
@@ -3617,7 +3757,7 @@ function openSheet(kind,preset){
   /* נדיר 04/11: a delivery note at will, with no order. It IS a stop of the day, delivered on the spot: so it is in the cash, the
      report and the note list like every delivery. Free text, so it does not move the truck's count: gas goes by "+ הזמנה". */
   if(kind==='freedn'){
-    if(state.source!=='pdf' || state.phase!=='route') html='<h2>🧾 תעודת משלוח חדשה</h2><p style="margin:0">אפשר אחרי שטוענים יומן ויוצאים לדרך, כדי שהתעודה והכסף ייכנסו לדוח של היום.</p><button class="btn btn-ghost btn-sm" type="button" data-close>סגור</button>';
+    if(state.source==='sample' || state.phase!=='route') html='<h2>🧾 תעודת משלוח חדשה</h2><p style="margin:0">אפשר אחרי שיוצאים לדרך, כדי שהתעודה והכסף ייכנסו לדוח של היום.</p><button class="btn btn-ghost btn-sm" type="button" data-close>סגור</button>';
     else { draft={freeDn:true, lines:[{t:'',p:''}], method:'later'};
       html='<h2>🧾 תעודת משלוח חדשה</h2><p class="hint">תעודה בלי הזמנה. היא נכנסת לקופה ולדוח של היום, ומגיעה למשרד. זה טקסט חופשי ולא מעדכן את ספירת המשאית: אספקת גז רגילה נכנסת ב״+ הזמנה״.</p>'+
       '<div class="field"><label for="fdName" class="lbl">שם הלקוח *</label><input class="inp" id="fdName" autocomplete="off"></div>'+
@@ -3641,7 +3781,7 @@ function openSheet(kind,preset){
     '<div class="field"><label for="hName">שם</label><input class="inp" id="hName" autocomplete="off"></div>'+
     '<div class="grid2"><div class="field"><label for="hOrder">מס׳ הזמנה (אם יש)</label><input class="inp num" id="hOrder" inputmode="numeric" autocomplete="off"></div>'+
     '<div class="field"><label for="hCust">מס׳ צרכן (אם יש)</label><input class="inp num" id="hCust" inputmode="numeric" autocomplete="off"></div></div>'+
-    '<div class="field"><label for="hJournal">מס׳ יומן שרשום על ההזמנה</label><input class="inp num" id="hJournal" inputmode="numeric" autocomplete="off" placeholder="ריק = היומן שלי ('+esc(state.journal)+')">'+
+    '<div class="field"><label for="hJournal">מס׳ יומן שרשום על ההזמנה</label><input class="inp num" id="hJournal" inputmode="numeric" autocomplete="off" placeholder="'+(state.journal?'ריק = היומן שלי ('+esc(state.journal)+')':'ריק = בלי יומן')+'">'+
     '<p class="hint">אם זה יומן של נהג אחר — הדוח יסמן לפקידה ״למשוך מיומן ___״.</p></div>'+
     '<div class="grid2"><div class="field"><label for="hPhone">טלפון</label><input class="inp num" id="hPhone" inputmode="tel" autocomplete="off"></div>'+
     '<div class="field"><label for="hPhone2">טלפון נוסף</label><input class="inp num" id="hPhone2" inputmode="tel" autocomplete="off"></div></div>'+
@@ -3650,7 +3790,8 @@ function openSheet(kind,preset){
     '<div class="field"><label for="hCity">יישוב</label><input class="inp" id="hCity" autocomplete="off" value="'+esc(c?c.city:'')+'"></div>'+
     '<div class="steps">'+stepper('h1',0,'12 ק״ג')+stepper('h2',1,'48 ק״ג')+'</div>'+
     '<div class="chips" role="group" aria-label="מילוי או קומפלט">'+[['0','מילוי'],['1','קומפלט (מיכל חדש + פיקדון)']].map(function(x){ return '<button type="button" class="chip" data-hkit="'+x[0]+'" aria-pressed="'+(x[0]==='0')+'">'+x[1]+'</button>'; }).join('')+'</div>'+
-    '<div class="sum"><span>סכום</span><span class="big num" id="hAmt">'+money(PRICE['2'])+'</span></div>'+
+    '<div class="sum"><label for="hAmt">סכום</label><span class="amt" dir="ltr">₪<input class="inp num" id="hAmt" inputmode="decimal" autocomplete="off" value="'+PRICE['2']+'"></span></div>'+
+    '<div class="amtwhy" id="hAmtWhy" aria-live="polite"></div>'+
     '<div class="field"><span class="lbl">תשלום</span><div class="chips">'+[['collect','לגבות במקום'],['paid','שולם כבר'],['credit','לקוח אשראי']].map(function(x){ return '<button type="button" class="chip" data-hpay="'+x[0]+'" aria-pressed="'+(x[0]==='collect')+'">'+x[1]+'</button>'; }).join('')+'</div></div>'+
     '<div class="field"><span class="lbl">מתי</span><div class="chips">'+[['map','איפה שהכי קרוב במסלול'],['urgent','🚨 דחוף — עכשיו'],['next','עצירה הבאה'],['end','בסוף הסבב']].map(function(x){ return '<button type="button" class="chip" data-hpos="'+x[0]+'" aria-pressed="'+(x[0]==='map')+'">'+x[1]+'</button>'; }).join('')+'</div></div>'+
     '<div class="field"><label for="hNote">הערה</label><textarea class="inp" id="hNote"></textarea></div>'+
@@ -3658,7 +3799,7 @@ function openSheet(kind,preset){
     '<button class="btn btn-accent" type="button" id="confirmHot">הוסף לסבב</button><button class="btn btn-ghost btn-sm" type="button" data-close>ביטול</button>';
   }
   if(kind==='close' || kind==='reset'){
-    var real=state.source==='pdf', op=pending().length, RR=report(), hg=hoGap(RR), hoNone=state.handover.cash==null && state.handover.nq==null;
+    var real=realDay(), op=pending().length, RR=report(), hg=hoGap(RR), hoNone=state.handover.cash==null && state.handover.nq==null;
     if(real && hg && !String(state.handover.note||'').trim()){
       html='<h2>יש פער בכסף</h2><div class="note" style="color:var(--bad);font-weight:800">'+esc(hoGapText(hg))+'</div>'+
         '<p style="margin:0">הכסף באפליקציה צריך להיות זהה למה שנמסר לפקידה. כתוב הסבר לפער במסך סוף היום, ואז אפשר לסגור.</p>'+
@@ -3668,6 +3809,7 @@ function openSheet(kind,preset){
       ? '<h2>לסגור את היום?</h2><p style="margin:0">הדוח של היום נשמר ב״דוחות קודמים״ ('+KEEP_DAYS+' יום), וספירת סוף היום תהיה ״יתרות מיום קודם״ בדוח של מחר. אחרי זה מתחילים יום חדש.</p>'+
         (op?'<div class="note">'+op+' עצירות עוד פתוחות — הן יישמרו כ״לא טופלו״.</div>':'')+
         (hoNone?'<div class="note">לא הוזן כמה נמסר לפקידה. מומלץ למלא במסך סוף היום, כדי שזה יופיע בדוח.</div>':'')+
+        (state.source==='pdf'?'':'<div class="note">היום הזה נסגר בלי יומן. יש יומן במשרד? עדיף לטעון אותו קודם, כדי שההזמנות יירשמו עליו.</div>')+
         '<p class="hint">שלחת כבר את ה־PDF למשרד? אפשר גם אחר כך, מתוך ״דוחות קודמים״.</p>'+
         '<button class="btn btn-ok" type="button" id="confirmReset">כן, סגור ושמור</button><button class="btn btn-ghost btn-sm" type="button" data-close>ביטול</button>'
       : '<h2>להתחיל יום חדש?</h2><p style="margin:0">זה יומן לדוגמה, אז אין מה לשמור. הערות החנייה נשמרות.</p>'+
@@ -3732,7 +3874,7 @@ function showErr(id,msg){ var e=document.getElementById(id); e.hidden=false; e.t
    and amounts are today's), and only the driver's own input is laid back on top. Photos are not kept — taken again.
    A stop that was closed or changed meanwhile (the office cancelled, another phone, a re-order) is NOT restored, and the
    confirm functions check again before writing — so an interrupted sheet can never write onto a non-pending stop. */
-var APP_VER='3.56', RESUME_LS='gazgal-ui-resume', RESUME_KINDS=['deliver','fail','hot','task','mktask','count','facility','safety','split','fuel','fault','pastecounts','close','order'];
+var APP_VER='3.59', RESUME_LS='gazgal-ui-resume', RESUME_KINDS=['deliver','fail','hot','task','mktask','count','facility','safety','split','fuel','fault','pastecounts','close','order'];
 var STOP_KINDS=['deliver','fail','safety','split'];   /* these write to one stop — restored only while it is still pending */
 var sheetKind='', sheetPreset='', sheetStop='', resumeT=null, sheetDirty=false;
 /* #220 (problems 5, 6): a sheet with something typed in it asks before it is thrown — a tap outside or Android's back; "ביטול"
@@ -3793,7 +3935,7 @@ function restoreSheet(){ var o=lsGet(RESUME_LS,null); if(!o || !o.kind) return;
     var fc={}, fmap={}; sh.querySelectorAll('input,textarea,select').forEach(function(e){ if(e.type==='file') return; fmap[fldKey(e,fc)]=e; });
     (o.fields||[]).forEach(function(f){ var e=fmap[f.k]; if(!e) return; if('c' in f) e.checked=!!f.c; else e.value=f.v; });
     (o.outs||[]).forEach(function(x){ var e=document.getElementById(x.id); if(e && sh.contains(e)) e.textContent=x.t; });
-    try{ if(o.kind==='deliver' && typeof refreshAmt==='function') refreshAmt(); }catch(e){}
+    try{ if(o.kind==='deliver' && typeof refreshAmt==='function') refreshAmt(); if(o.kind==='hot') updHotAmt(draft.amt!=null); }catch(e){}
     if(document.getElementById('sigPad')) initSig(); if(o.kind==='count') updateCountMsg();
     sheetDirty=true; toast('↩ המשכת מאיפה שעצרת'+(o.img?' — צלם שוב את התמונה':''));
   }catch(e){ clearResume(); } }
@@ -3973,14 +4115,14 @@ function confirmDeliver(){
   if(!total && !back){ showErr('dErr','לא סומנה כמות. רק אספת ריקים? סמן אותם ב״ריקים שנאספו״ או ב״החזיר מיכלים מושאלים״. לא היה כלום — ״לא סופק״.'); return; }
   var free=noCharge(c);   /* an order without a price: its own items at 0 are right, not missing */
   var noPrice=dItems(c).filter(function(i){ return i.actual && !i.price && !c.items.some(function(x){ return x.code===i.code && (free || x.price); }); })[0];   /* a line at 0 beside a line with a price, as the journal wrote them, is not missing one */
-  if(noPrice){ showErr('dErr','חסר מחיר ל'+ITEM_NAME[noPrice.code]+'.'); return; }
+  if(noPrice){ var npv=sumOf((document.getElementById('pr-'+noPrice.code)||{}).value); showErr('dErr', npv!==npv ? 'מחיר ל'+ITEM_NAME[noPrice.code]+': '+SUM_ERR+'.' : 'חסר מחיר ל'+ITEM_NAME[noPrice.code]+'.'); return; }
   if(free && dAmount(c)>0){ showErr('dErr','ההזמנה בלי מחיר — אין כאן גבייה. מה שנוסף בשטח: לכתוב בהערה למשרד ולהוריד ל־0.'); return; }
   /* office feedback מ4: a discount needs a lower price and its reason */
   var gv=function(id){ return ((document.getElementById(id)||{}).value||'').trim(); }, dRaw=gv('discPrice'), dWhy=gv('discWhy'), disc=null;
   draft.disc=null;
   if(dRaw && collects(c) && !draft.paidBy){
-    var dlist=dBase(c), dp=parseFloat(dRaw.replace(',','.'));
-    if(isNaN(dp) || dp<0){ showErr('dErr','המחיר אחרי ההנחה לא תקין.'); return; }
+    var dlist=dBase(c), dp=sumOf(dRaw);
+    if(dp===null || dp!==dp){ showErr('dErr','המחיר אחרי ההנחה: '+SUM_ERR+'.'); return; }
     if(dp>=dlist){ showErr('dErr','המחיר אחרי ההנחה צריך להיות נמוך מ־'+money(dlist)+'. אין הנחה? מחק את המחיר.'); return; }
     if(!dWhy){ showErr('dErr','כתוב את סיבת ההנחה — זה חובה.'); return; }
     disc={list:dlist, price:Math.round(dp*100)/100, reason:dWhy}; draft.disc=disc.price;
@@ -4003,21 +4145,21 @@ function confirmDeliver(){
   var ivq=document.getElementById('invReq');
   if(ivq && ivq.checked){ var ivt=(document.getElementById('invTo').value||'').trim(); c.invReq={to:ivt}; c.officeNote='🧾 מבקש חשבונית'+(ivt?' → '+ivt:'')+(c.officeNote?' · '+c.officeNote:''); }
   if(draft.notHome) c.officeNote='הלקוח לא היה בבית — סופק לעמדה'+(c.officeNote?' · '+c.officeNote:'');
-  if(free) c.officeNote='📋 הזמנה בלי מחיר מבש״ן — לא נגבה בשטח'+(c.officeNote?' · '+c.officeNote:'');
+  if(free && !c.amtBy) c.officeNote='📋 הזמנה בלי מחיר מבש״ן — לא נגבה בשטח'+(c.officeNote?' · '+c.officeNote:'');
   if(draft.notHome && collects(c) && !free && !draft.paidBy && ['prepaid','office','bank','later'].indexOf(draft.method)<0){
     showErr('dErr','הלקוח לא בבית ולא שילם — לא מספקים. סמן ״לא סופק״ ← ״'+NOT_HOME_NOPAY+'״.'); return; }
   if(due || collects(c) && !free && !draft.paidBy && !(pickOnly && !draft.method)){
     if(!draft.method){ showErr('dErr',due ? 'סופק יותר ממה ששולם. בחר איך שולמה התוספת ('+money(due)+').' : 'בחר איך שולם.'); return; }
     if(draft.method==='cheque'){
-      var camt=parseFloat(String(document.getElementById('chqAmt').value||'').replace(',','.'))||0;
-      if(camt<=0){ showErr('dErr','כתוב את סכום הצ׳ק.'); return; }
+      var camt=sumOf(document.getElementById('chqAmt').value); if(camt!==camt){ showErr('dErr','סכום הצ׳ק: '+SUM_ERR+'.'); return; }
+      if(!camt){ showErr('dErr','כתוב את סכום הצ׳ק.'); return; }
       pay={method:'cheque', amount:camt, owed:amount, no:(document.getElementById('chqNo').value||'').trim(), due:(document.getElementById('chqDue').value||'')};
       if(draft.cheque) photos['q-'+c.id]=draft.cheque;
     } else if(draft.method==='cash'){
-      var kraw=String(document.getElementById('cashAmt').value||'').replace(',','.').trim(), kamt=parseFloat(kraw);
-      if(kraw==='' || isNaN(kamt) || kamt<0){ showErr('dErr','כתוב כמה התקבל במזומן.'); return; }
+      var kamt=sumOf(document.getElementById('cashAmt').value); if(kamt!==kamt){ showErr('dErr','כמה התקבל: '+SUM_ERR+'.'); return; }
+      if(kamt===null){ showErr('dErr','כתוב כמה התקבל במזומן.'); return; }
       if(kamt===0){ showErr('dErr','התקבל 0? בחר ״לא שולם״.'); return; }
-      pay={method:'cash', amount:Math.round(kamt*100)/100, owed:amount};
+      pay={method:'cash', amount:kamt, owed:amount};
     } else pay={method:draft.method, amount:amount};
     if(pay.method==='bank' && draft.bankph){ photos['bk-'+c.id]=draft.bankph; savePhotos(); pay.proof=true; } else if(pay.method==='bank' && photos['bk-'+c.id]) pay.proof=true;
     if(due){ pay.top=true; pay.owed=due; pay.forText=TOP_FOR; }
@@ -4051,7 +4193,7 @@ function confirmDeliver(){
 }
 function safetyMsg(s){
   var r=s.result;
-  return '⚠️ בעיית בטיחות אצל לקוח — לא סופק גז\n'+s.name+' · צרכן '+custNo(s)+(s.orderNo?' · הזמנה '+s.orderNo:'')+'\n'+addr(s)+', '+s.city+'\n'+
+  return '⚠️ בעיית בטיחות אצל לקוח — לא סופק גז\n'+s.name+(custNo(s)?' · צרכן '+custNo(s):'')+(ordNo(s)?' · הזמנה '+ordNo(s):'')+'\n'+addr(s)+', '+s.city+'\n'+
     'נמצא: '+r.safety+(r.text?' — '+r.text:'')+'\nנא לתאם טכנאי ללקוח. — '+(state.driver||'הנהג');
 }
 function confirmSafety(){
@@ -4085,7 +4227,7 @@ function confirmFail(){
   after('נרשם: '+draft.reason);
   return true;
 }
-function fdPrice(v){ var t=String(v==null?'':v).replace(/[\s₪]/g,''); t=/^\d+,\d{1,2}$/.test(t)?t.replace(',','.'):t.replace(/,/g,''); var n=Number(t); return isFinite(n)&&n>=0?n:NaN; }
+function fdPrice(v){ var n=sumOf(v); return n===null?0:n; }
 function fdLinesHtml(){ return draft.lines.map(function(l,i){ return '<div class="grid2" style="grid-template-columns:1fr 92px auto;margin-bottom:6px"><input class="inp" data-fdl="'+i+'" data-k="t" aria-label="מה סופק או בוצע" placeholder="מה סופק / בוצע" autocomplete="off" value="'+esc(l.t)+'"><input class="inp num" data-fdl="'+i+'" data-k="p" aria-label="סכום" placeholder="₪" inputmode="decimal" autocomplete="off" value="'+esc(l.p)+'">'+(draft.lines.length>1?'<button class="ic" type="button" data-fdldel="'+i+'" aria-label="מחק שורה">✕</button>':'<span></span>')+'</div>'; }).join(''); }
 function fdTotal(){ var s=draft.lines.reduce(function(a,l){ var n=fdPrice(l.p); return a+(isFinite(n)?n:0); },0), e=document.getElementById('fdTotal'); if(e) e.textContent=s>0?'סה״כ: '+money(s):'בלי סכום: המשרד יתמחר'; return s; }
 function confirmFreeDn(){ if(!draft || !draft.freeDn) return;
@@ -4093,7 +4235,7 @@ function confirmFreeDn(){ if(!draft || !draft.freeDn) return;
   var L=draft.lines.filter(function(l){ return String(l.t).trim()||String(l.p).trim(); });
   if(!name || !city){ showErr('fdErr','צריך שם לקוח ויישוב.'); return; }
   if(!L.length || L.some(function(l){ return !String(l.t).trim(); })){ showErr('fdErr','בכל שורה צריך לכתוב מה סופק או בוצע.'); return; }
-  if(L.some(function(l){ return !isFinite(fdPrice(l.p)); })){ showErr('fdErr','סכום לא תקין באחת השורות.'); return; }
+  if(L.some(function(l){ return !isFinite(fdPrice(l.p)); })){ showErr('fdErr','באחת השורות: '+SUM_ERR+'.'); return; }
   var total=Math.round(L.reduce(function(a,l){ return a+fdPrice(l.p); },0)*100)/100, m=draft.method, sm=/^(.*?)\s*(\d+\S*)$/.exec(st);
   if((m==='cash'||m==='cheque') && !(total>0)){ showErr('fdErr','במזומן או בצ׳ק צריך סכום.'); return; }
   var pay={method:m, amount:total, owed:total}; if(m==='cheque') pay.no=g('fdChqNo');
@@ -4107,13 +4249,16 @@ async function confirmHot(){
   var name=g('hName'), street=g('hStreet'), city=g('hCity'), ord=g('hOrder').replace(/\D/g,''), jn=g('hJournal').replace(/\D/g,''), cust=g('hCust').replace(/\D/g,'');
   if(!name || !city){ showErr('hErr', !name && !city ? 'חסר שם ויישוב.' : !name ? 'חסר שם.' : 'חסר יישוב — השלם אותו (גם אם הצילום לא נקרא).'); return; }
   if(draft.q['1']+draft.q['2']===0){ showErr('hErr','בחר כמות.'); return; }
+  if(isNaN(fdPrice(g('hAmt')))){ showErr('hErr','סכום ההזמנה: '+SUM_ERR+'.'); return; }   /* not added with the sum of the count behind his back */
   if(ord && byId(ord)){ showErr('hErr','הזמנה '+ord+' כבר נמצאת בסבב.'); return; }
   var items=[]; if(draft.q['1']) items.push(it('1',draft.q['1'])); if(draft.q['2']) items.push(it('2',draft.q['2']));
   var mine=state.journals.map(function(j){ return j.no; });
   if(draft.kit){ if(draft.q['1']) items.push({code:'dep1', desc:ITEM_NAME.dep1, qty:draft.q['1'], price:PRICE.dep1}); if(draft.q['2']) items.push({code:'dep2', desc:ITEM_NAME.dep2, qty:draft.q['2'], price:PRICE.dep2}); }
+  var hs=hotSum(draft), sum=draft.amt!=null ? draft.amt : hs.auto; if(!sum) items.forEach(function(i){ i.price=0; });   /* 0 = nothing to collect: as an order that came without a price */
   var s={id:ord||('H'+String(Date.now()).slice(-6)), orderNo:ord, row:999, cust:cust||('hot-'+Date.now()), name:name, street:street, house:g('hHouse'), ent:g('hEnt'), apt:g('hApt'), city:city,
-    type:(draft.pay==='credit'?'אשראי':'באספקה'), paidFlag:(draft.pay==='paid'), discGross:0, items:items, note:g('hNote'), phones:[g('hPhone'),g('hPhone2')],
+    type:(draft.pay==='credit'?'אשראי':'באספקה'), paidFlag:(draft.pay==='paid'), discGross:sum ? Math.round((hs.list-sum)*100)/100 : 0, items:items, note:g('hNote'), phones:[g('hPhone'),g('hPhone2')],
     status:'pending', result:null, hot:true, journal:jn||state.journal, fromJournal:(jn && mine.indexOf(jn)<0) ? jn : ''};
+  if(draft.amt!=null) s.amtBy={n:sum, auto:hs.auto};
   /* FEEDBACK #21: the office is the source of truth. An order that did not come from the office (bot message or
      office screenshot) waits for the office's OK — the office checks the card, the safety inspection and debt. */
   if(!bot.ackId && !draft.fromOffice){ s.needsOk=true; s.reqId='rq-'+s.id+'-'+Date.now(); s.reqSent=false; }
@@ -4174,7 +4319,7 @@ function initSig(tries){
   var cv=document.getElementById('sigPad'); if(!cv) return;
   var b=cv.getBoundingClientRect();
   if(!b.width || !b.height){ if((tries||0)<60) requestAnimationFrame(function(){ initSig((tries||0)+1); }); return; }
-  if(cv.dataset.ready) return; cv.dataset.ready='1';
+  if(cv.dataset.ready) return; cv.dataset.ready='1'; toastUp();
   var k=Math.max(1,Math.min(2,window.devicePixelRatio||1));
   cv.width=Math.round(b.width*k); cv.height=Math.round(b.height*k);
   var g=cv.getContext('2d'); g.scale(k,k); g.lineWidth=2.6; g.lineCap='round'; g.lineJoin='round'; g.strokeStyle=g.fillStyle='#111';
@@ -4204,23 +4349,64 @@ function issueDn(){
   toast('🧾 תעודת משלוח '+dnNo(c.dn.no)+' הופקה');
   setTimeout(flushDns, 1500);
 }
+/* what has not reached the office yet. A closed day is looked at too (#765): only today's stops were gone over, so what waited when the day was closed waited for ever */
+function noteWaits(s){ return !!(s.dn && s.dn.no && !s.dn.up && !s.dn.bad); }
+function safeWaits(s){ var r=s.result; return !!(r && r.reason===SAFETY && r.safeUp===false && !r.safeBad); }
+function lateCount(D){ return (D.stops||[]).reduce(function(n,s){ return n+(noteWaits(s)?1:0)+(safeWaits(s)?1:0); },0); }
+/* an answer of the office's server: 1 it is there · 0 later (no reception, a server that is down) · -1 it will never take it, so the rest does not wait behind it */
+function sentOk(st){ return st>=200 && st<300 ? 1 : st>=400 && st<500 && st!==401 && st!==403 && st!==408 && st!==429 ? -1 : 0; }
+async function sendSafety(c, day){ var r=c.result, st=0;
+  try{ st=(await botFetch('/api/safety',{method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({id:String(c.id)+'-'+(r.at||0), name:c.name, cust:custNo(c), addr:addr(c), city:c.city, safety:r.safety, text:r.text, day:day, order:ordNo(c)})})).status; }catch(e){}
+  return sentOk(st); }
+/* → null: this one's PDF did not come out, or it was opened again meanwhile. The others go */
+async function sendNote(c, paper, day, sg){
+  var d=c.dn, e=function(v){ return encodeURIComponent(String(v||'')); }, blob=null, st=0;
+  try{ blob=await paperPdf(paper); }catch(x){ return x && x.libs ? 0 : null; }
+  if(c.dn!==d) return null;
+  try{ st=(await botFetch('/api/dn/file/'+d.no+(d.signed && !sg ? '?nosig=1' : ''),{method:'POST', headers:{'content-type':'application/pdf', 'x-dn-name':e(c.name), 'x-dn-cust':e(custNo(c)), 'x-dn-city':e(c.city), 'x-dn-day':e(day), 'x-dn-signed':d.signed?'1':'0'}, body:blob})).status; }catch(x){}
+  return sentOk(st); }
+function noteBad(c, late){ toast('⚠ המשרד לא קלט את תעודת משלוח '+dnNo(c.dn.no)+(late ? ' מיום שכבר נסגר. להודיע למשרד' : '. אפשר לשלוח אותה ביד: 🧾 ליד הלקוח ← ״צרף את ה־PDF״'), 8000); }
 /* FEEDBACK #92: a safety problem goes to the office's "to handle" list — once; without signal, later */
+var safeBusy=false;
 async function flushSafety(){
-  if(!BOT_API || bot.status!=='active') return;
-  var todo=state.stops.filter(function(s){ return s.result && s.result.reason===SAFETY && s.result.safeUp===false; });
-  for(var i=0;i<todo.length;i++){ var c=todo[i], r=c.result;
-    try{ var x=await botFetch('/api/safety',{method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({id:String(c.id)+'-'+(r.at||0), name:c.name, cust:custNo(c), addr:addr(c), city:c.city, safety:r.safety, text:r.text, day:dayOf(), order:c.orderNo||''})});
-      if(!x.ok) break; r.safeUp=true; save(); }catch(e){ break; } } }
-/* FEEDBACK #82/#91: every issued note goes to the office as a PDF (with the signature) — once; without signal, later */
+  if(safeBusy || !BOT_API || bot.status!=='active') return; var D=state, day=dayOf(), todo=D.stops.filter(safeWaits); if(!todo.length) return; safeBusy=true;
+  try{ for(var i=0;i<todo.length && D===state;i++){ var r=todo[i].result, ok=await sendSafety(todo[i], day); if(!ok) break;
+      if(ok>0) r.safeUp=true; else r.safeBad=1; save(); } }catch(e){}
+  safeBusy=false; }
+/* FEEDBACK #82/#91: every issued note goes to the office as a PDF (with the signature) — once; without signal, later. The signature is a picture in the phone's store:
+   a note that went up before the pictures were read said "לא נחתם", and counted as sent */
 var dnBusy=false;
 async function flushDns(){
-  if(dnBusy || !BOT_API || bot.status!=='active') return; dnBusy=true;
-  try{ var todo=state.stops.filter(function(s){ return s.dn && s.dn.no && !s.dn.up; });
-    for(var i=0;i<todo.length;i++){ var c=todo[i], blob=await dnPdf(c), e=function(v){ return encodeURIComponent(String(v||'')); };
-      var r=await botFetch('/api/dn/file/'+c.dn.no,{method:'POST', headers:{'content-type':'application/pdf', 'x-dn-name':e(c.name), 'x-dn-cust':e(custNo(c)), 'x-dn-city':e(c.city), 'x-dn-day':e(dayOf()), 'x-dn-signed':c.dn.signed?'1':'0'}, body:blob});
-      if(!r.ok) break; c.dn.up=true; save(); }
+  if(dnBusy || !BOT_API || bot.status!=='active') return; var D=state, day=dayOf(), todo=D.stops.filter(noteWaits); if(!todo.length) return; dnBusy=true;
+  try{ if(!photosRead) await loadPhotos();
+    for(var i=0;i<todo.length && D===state;i++){ var c=todo[i], d=c.dn, sg=!!photos['sig-'+c.id]; if(!d || d.up || (d.signed && !sg && !photosRead)) continue;
+      var ok=await sendNote(c, dnPaper(c), day, sg); if(ok===null) continue; if(!ok) break;
+      if(ok>0) d.up=true; else { d.bad=1; noteBad(c); } save(); }
   }catch(e){}
   dnBusy=false; }
+/* #765: the days that were closed before everything went up. A row says how many wait; one closed by an older version of the app is looked at once */
+var lateBusy=false;
+async function flushLate(){
+  if(lateBusy || !BOT_API || bot.status!=='active' || navigator.onLine===false) return; lateBusy=true;
+  try{ var L=await dayIndex(), since=Date.now()-14*864e5;
+    for(var i=0;i<L.length;i++) if(L[i].wait>0 || (L[i].wait==null && Date.parse(L[i].closedAt)>since)){ if(!await lateDay(L[i].id)) break; }
+  }catch(e){}
+  lateBusy=false; pokeWait(); }
+async function lateDay(id){   /* → false: no reception, the days after it wait too */
+  var rec=await idbGet('days', id), said={}, on=true, left=0;
+  if(rec && rec.day){ var D=migrateRec(rec).day, day=D.day||D.date;
+    for(var i=0;i<D.stops.length && on;i++){ var c=D.stops[i], ok;
+      if(safeWaits(c)){ ok=await sendSafety(c, day); if(!ok){ on=false; break; } if(ok>0) c.result.safeUp=true; else c.result.safeBad=1; said[c.id]=1; }
+      if(noteWaits(c)){ ok=await sendNote(c, withDay(D, rec.photos, function(){ return dnPaper(c); }), day, !!(rec.photos||{})['sig-'+c.id]); if(ok===null) continue; if(!ok){ on=false; break; }
+        if(ok>0) c.dn.up=true; else { c.dn.bad=1; noteBad(c, true); } said[c.id]=1; } }
+    left=lateCount(D);
+    /* only the marks are written, into the file as it is now */
+    if(Object.keys(said).length) await idbDo('days','readwrite',function(st){ var g=st.get(id); g.onsuccess=function(){ var r=g.result; if(!r || !r.day) return;
+      (r.day.stops||[]).forEach(function(s){ var c=said[s.id] && D.stops.filter(function(x){ return x.id===s.id; })[0]; if(!c) return;
+        if(s.dn && c.dn && s.dn.no===c.dn.no){ if(c.dn.up) s.dn.up=true; if(c.dn.bad) s.dn.bad=1; }
+        if(s.result && c.result && s.result.at===c.result.at){ if(c.result.safeUp) s.result.safeUp=true; if(c.result.safeBad) s.result.safeBad=1; } }); st.put(r,id); }; }); }
+  await idbEdit('kv','dayIndex',function(l){ return (l||[]).map(function(x){ return x.id===id && x.wait!==left ? Object.assign({},x,{wait:left}) : x; }); });
+  return on; }
 function dnMobile(c){ return contacts(c).filter(function(x){ return /^05/.test(x.num); })[0] || null; }
 /* FEEDBACK #121 (נדיר, 22/10): a document goes to the WhatsApp number the customer gives — also one not saved in the
    phone's contacts. Two steps, nothing uploaded anywhere: (1) a chat opens with that number and a short message;
@@ -4256,7 +4442,7 @@ function paycfPaper(c){
       row('סכום', '<b style="font-size:17px">'+money(p.amount||0)+'</b>')+
       row('אמצעי תשלום', esc(p.method==='cheque' ? 'צ׳ק'+(p.no?' מס׳ '+p.no:'')+(p.due?' · לפירעון '+new Date(p.due).toLocaleDateString('he-IL'):'') : 'מזומן'))+
       (p.forText||(p.for&&p.for.length) ? row('עבור', esc(p.forText || p.for.join(', '))) : '')+
-      row('אסמכתא', esc(c.dn&&c.dn.no ? 'תעודת משלוח '+dnNo(c.dn.no) : 'הזמנה '+(c.orderNo||c.id)))+
+      (c.dn&&c.dn.no||ordNo(c) ? row('אסמכתא', esc(c.dn&&c.dn.no ? 'תעודת משלוח '+dnNo(c.dn.no) : 'הזמנה '+ordNo(c))) : '')+
       row('התקבל ע״י', esc(state.driver||'')+' (נהג)')+
     '</tbody></table>'+
     '<div style="margin-top:14px;font-weight:800;font-size:14px">אישור זה אינו מהווה קבלה לצורכי מס. קבלה רשמית תישלח מהמשרד.</div>'+
@@ -4278,7 +4464,7 @@ function dnMoney(c){
   var r=c.result||{}, lines=[], sum=0;
   c.items.forEach(function(i){ var a=i.actual||0; if(!a) return; var t=Math.round(a*i.price*100)/100; sum+=t; lines.push({name:dnItemName(i), n:a, price:i.price, t:t}); });
   var net=totalOf(c,true), jd=Math.round((sum-net)*100)/100, dd=r.disc ? Math.round((r.disc.list-r.disc.price)*100)/100 : 0;
-  return {lines:lines, sum:Math.round(sum*100)/100, jd:jd>0.009?jd:0, dd:dd, total:Math.max(0,Math.round((net-dd)*100)/100), reason:r.disc?r.disc.reason:''};
+  return {lines:lines, sum:Math.round(sum*100)/100, jd:jd>0.009?jd:0, up:jd<-0.009?-jd:0, dd:dd, total:Math.max(0,Math.round((net-dd)*100)/100), reason:r.disc?r.disc.reason:''};
 }
 function dnPayText(c){
   var r=c.result||{}, p=r.payment||{method:'none'}, md=mode(c);
@@ -4292,6 +4478,7 @@ function dnPayText(c){
 function dnLines(c){
   var m=dnMoney(c), r=c.result||{}, L=m.lines.map(function(l){ return l.n+' × '+l.name+' — '+money(l.t); });
   if(m.jd) L.push('הנחה לפי ההזמנה: '+money(m.jd));
+  if(m.up) L.push('תוספת לפי ההזמנה: '+money(m.up));
   if(m.dd) L.push('הנחה ('+m.reason+'): '+money(m.dd));
   L.push('סה״כ (כולל מע״מ): '+money(m.total)); L.push(dnPayText(c));
   var e=r.empties||{}; if(e[1]||e[2]) L.push('ריקים שנאספו: '+[e[1]?e[1]+'×12':'', e[2]?e[2]+'×48':''].filter(Boolean).join(' · '));
@@ -4314,7 +4501,8 @@ function dnPaper(c){
     '<div style="font-size:14px;margin-bottom:10px">לכבוד: <b>'+esc(c.name)+'</b>'+(custNo(c)?' · צרכן <b>'+esc(custNo(c))+'</b>':'')+'<br>'+esc(addr(c))+(c.city?', '+esc(c.city):'')+(c.point?' ('+esc(c.point)+')':'')+'</div>'+
     '<table class="wide" style="font-size:13.5px"><thead><tr><th style="text-align:start">פריט</th><th>כמות</th><th>מחיר ליחידה</th><th>סה״כ</th></tr></thead><tbody>'+
       m.lines.map(function(l){ return '<tr><td>'+esc(l.name)+'</td><td class="c num">'+l.n+'</td><td class="c num">'+money(l.price)+'</td><td class="c num">'+money(l.t)+'</td></tr>'; }).join('')+
-      (m.jd||m.dd ? row('סה״כ לפי מחירון', money(m.sum)) : '')+
+      (m.jd||m.dd||m.up ? row('סה״כ לפי מחירון', money(m.sum)) : '')+
+      (m.up ? row('תוספת לפי ההזמנה', money(m.up)) : '')+
       (m.jd ? row('הנחה לפי ההזמנה', '<span dir="ltr">−'+money(m.jd)+'</span>') : '')+
       (m.dd ? row('הנחה — '+esc(m.reason), '<span dir="ltr">−'+money(m.dd)+'</span>') : '')+
       row('סה״כ (כולל מע״מ)', money(m.total), true)+
@@ -4325,7 +4513,7 @@ function dnPaper(c){
     (d.note ? '<div style="font-size:14px"><b>הערה:</b> '+esc(d.note)+'</div>' : '')+
     '<div style="margin-top:14px;display:flex;gap:30px;align-items:flex-end"><div style="flex:1"><div style="font-size:13px">חתימת הלקוח — קיבלתי את המפורט לעיל:</div>'+
       (d.signed && sg ? '<img src="'+sg+'" alt="חתימת הלקוח" style="height:90px;max-width:100%;display:block">' :
-        '<div style="height:60px;display:flex;align-items:center;font-weight:700">'+(d.no?'הלקוח לא היה בבית — לא נחתם':'')+'</div>')+
+        '<div style="height:60px;display:flex;align-items:center;font-weight:700">'+(d.signed?'נחתם ע״י הלקוח — החתימה נשארה בטלפון שבו הופקה התעודה':d.no?'הלקוח לא היה בבית — לא נחתם':'')+'</div>')+
       '<div style="border-top:1.2px solid #000;font-size:12.5px;padding-top:2px">'+esc(d.signer||'')+'</div></div>'+
       '<div style="flex:1;font-size:12.5px;border-top:1.2px solid #000;padding-top:2px">חתימת הנהג: '+esc(state.driver||'')+'</div></div>'+
     '<div class="foot"><span>אינה חשבונית מס · המחירים כוללים מע״מ</span><span>הופק באפליקציית הנהג · '+esc(stamp())+'</span></div>'+
@@ -4333,7 +4521,8 @@ function dnPaper(c){
 }
 function dnName(c){ return 'תעודת-משלוח-'+dnNo(c.dn.no)+'.pdf'; }
 function dnPdf(c){ return paperPdf(dnPaper(c)); }
-async function paperPdf(paper){
+function paperPdf(paper){ return pdfTurn(function(){ return makePaper(paper); }); }
+async function makePaper(paper){
   await pdfLibs();
   var pr=document.getElementById('printRoot'); pr.innerHTML=paper; pr.style.cssText='display:block;position:fixed;top:0;left:-10000px;width:794px';
   try{
@@ -4361,7 +4550,7 @@ function reopenStop(r){
   /* a delivery note already issued keeps its number — the report lists it as cancelled */
   if(r && r.dn){ r.dnVoid=(r.dnVoid||[]).concat([r.dn.no]); delete r.dn; delete photos['sig-'+r.id]; }
   if(r){ r.status='pending'; r.result=null; r.items=r.items.filter(function(i){ return i.qty>0; }); delete photos['q-'+r.id]; savePhotos();
-    if(r.handFrom){ delete r.handAcked; taskAck(r.officeTask,'added','נפתח מחדש'); }   /* it is open again: the sender may take it back */
+    if(r.officeTask){ delete r.handAcked; taskAck(r.officeTask,'added','נפתח מחדש'); }   /* open again: the office does not see it as done, and who handed it to him may take it back */
     state.stops.splice(state.stops.indexOf(r),1); var c2=cur(); state.stops.splice(c2?state.stops.indexOf(c2):state.stops.length,0,r);
     save(); render(); window.scrollTo(0,0); toast('נפתח מחדש: '+r.name); }
 }
@@ -4379,7 +4568,7 @@ function handSheet(c){
   return '<h2>🤝 העבר לנהג אחר — '+esc(c.name)+'</h2>'+
     '<div class="field"><span class="lbl">למי?</span><div class="chips" id="handPeers" role="group" aria-label="נהג"><span class="muted">טוען…</span></div></div>'+
     '<div class="field"><label for="handNote">הערה לנהג (לא חובה)</label><input class="inp" id="handNote" autocomplete="off" maxlength="200"></div>'+
-    '<p class="hint">ההזמנה יוצאת מהסבב שלך ומגיעה לאפליקציה שלו עם כל הפרטים. בדוח שלך: ״הועברה ל…״, בדוח שלו: ״למשוך מיומן '+esc(handJournal(c))+'״. התחרטת? ↺ ברשימת ״הושלמו״, כל עוד הוא לא סגר אותה.</p>'+
+    '<p class="hint">ההזמנה יוצאת מהסבב שלך ומגיעה לאפליקציה שלו עם כל הפרטים. בדוח שלך: ״הועברה ל…״'+(handJournal(c)?', בדוח שלו: ״למשוך מיומן '+esc(handJournal(c))+'״':'')+'. התחרטת? ↺ ברשימת ״הושלמו״, כל עוד הוא לא סגר אותה.</p>'+
     '<p class="err" id="handErr" hidden></p>'+
     '<button class="btn btn-accent" type="button" id="confirmHand">🤝 העבר</button><button class="btn btn-ghost btn-sm" type="button" data-close>ביטול</button>';
 }
@@ -4395,8 +4584,8 @@ async function confirmHand(){
   var c=pendGuard(); if(!c) return;
   if(!draft.to){ showErr('handErr','בחר נהג.'); return; }
   var btn=document.getElementById('confirmHand'), to=draft.to, toName=draft.toName, id=c.id, note=(document.getElementById('handNote').value||'').trim(); if(btn) btn.disabled=true;
-  var stop={id:c.id, orderNo:c.orderNo||'', cust:c.cust, name:c.name, street:c.street, house:c.house, ent:c.ent, apt:c.apt, city:c.city, hood:c.hood, type:c.type, paidFlag:c.paidFlag, discGross:c.discGross,
-    items:c.items.map(function(i){ return {code:i.code, qty:i.qty, price:i.price, desc:i.desc}; }), note:c.note, phones:c.phones};
+  var stop={id:c.id, orderNo:ordNo(c), cust:c.cust, name:c.name, street:c.street, house:c.house, ent:c.ent, apt:c.apt, city:c.city, hood:c.hood, type:c.type, paidFlag:c.paidFlag, discGross:c.discGross,
+    items:c.items.map(function(i){ return {code:i.code, qty:i.qty, price:i.price, desc:i.desc}; }), note:[c.note, c.amtBy?sumWords(c):''].filter(Boolean).join(' · '), phones:c.phones};
   var j=null, st=0;
   try{ var r=await botFetch('/api/driver/handover',{method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({to:to, note:note, journal:handJournal(c), hid:id+'|'+dayOf()+'|'+to, stop:stop})}); st=r.status; if(r.ok) j=await r.json(); }catch(e){}
   if(!j){ if(btn) btn.disabled=false; showErr('handErr', st ? 'ההעברה נדחתה. ההזמנה נשארה אצלך.' : 'אין קליטה. ההזמנה נשארה אצלך — נסה שוב.'); return; }
@@ -4434,8 +4623,7 @@ function handSync(jt){
     if(s && s.status==='pending'){ state.stops.splice(state.stops.indexOf(s),1); changed=true; msgs.push('↩ '+s.name+' — '+(x.result||'ההעברה בוטלה')); }
     /* he took it back while I closed it without signal: it stays as I closed it, and once I am told to talk to him — a second delivery is on the way (Jarvis, #132) */
     else if(s && !s.handWarned){ s.handWarned=true; changed=true; msgs.push('⚠ '+s.name+' — '+s.handFrom+' החזיר את ההזמנה, אבל כבר סגרת אותה. לתאם איתו עכשיו!'); } });
-  state.stops.forEach(function(s){ if(!s.handFrom || s.status==='pending' || s.handAcked || !s.officeTask) return; var r=s.result||{};
-    taskAck(s.officeTask, s.status==='delivered'?'done':'failed', s.status==='delivered'?'סופקה':(r.reason||'')+(r.text?' — '+r.text:'')).then(function(ok){ if(ok && s.status!=='pending'){ s.handAcked=true; save(); } }); });
+  handWords();
   (jt.sent||[]).forEach(function(x){ var s=state.stops.filter(function(y){ return y.result && y.result.handId===x.id; })[0], r=s&&s.result;
     if(!r || r.handState===x.status) return; r.handState=x.status; r.handNote=x.result||''; changed=true;
     if(x.status==='failed') msgs.push('⚠ '+s.name+' — '+(r.handedTo||'הנהג')+' לא סיפק: '+(x.result||''));
@@ -4488,8 +4676,8 @@ function confirmNewTask(){
   var g=function(id){ return (document.getElementById(id).value||'').trim(); }, text=g('tText'), city=g('tCity');
   if(!text){ showErr('tErr0','כתוב מה צריך לעשות.'); return; }
   if(!city){ showErr('tErr0','חסר יישוב — בלעדיו אין איפה לשים את המטלה במסלול.'); return; }
-  var amt=parseFloat(g('tAmt0').replace(',','.'))||0;
-  if(draft.tpay==='collect' && amt<=0){ showErr('tErr0','כתוב כמה לגבות — או בחר ״ללא תשלום״.'); return; }
+  var amt=draft.tpay==='collect' ? sumOf(g('tAmt0')) : 0; if(amt!==amt){ showErr('tErr0','כמה לגבות: '+SUM_ERR+'.'); return; }
+  if(draft.tpay==='collect' && !amt){ showErr('tErr0','כתוב כמה לגבות — או בחר ״ללא תשלום״.'); return; }
   var st=taskStop({text:text, name:g('tName'), phone:g('tPhone'), cust:g('tCust'), street:g('tStreet'), house:g('tHouse'), ent:g('tEnt'), apt:g('tApt'), city:city, dur:draft.dur, du:!draft.dur, pay:draft.tpay, amount:amt, am:draft.am});
   addStop(st, draft.pos, '🛠 '+st.name);
 }
@@ -4511,18 +4699,32 @@ function confirmTask(){
   if(!c || c.status!=='pending'){ closeSheet(); render(); toast('⚠ המטלה כבר עודכנה בינתיים — בדוק אותה ברשימה'); return; }
   touchDay();
   if(!draft.method){ showErr('tErr','בחר תשלום (או ״ללא תשלום״).'); return; }
-  var amt=parseFloat(String(document.getElementById('tAmt').value||'').replace(',','.'))||0;
-  if(draft.method!=='none' && draft.method!=='prepaid' && amt<=0){ showErr('tErr','כתוב את הסכום.'); return; }
+  var owes=draft.method!=='none' && draft.method!=='prepaid', amt=owes ? sumOf(document.getElementById('tAmt').value) : 0; if(amt!==amt){ showErr('tErr','סכום: '+SUM_ERR+'.'); return; }
+  if(owes && !amt){ showErr('tErr','כתוב את הסכום.'); return; }
   var done=(document.getElementById('tDone').value||'').trim();
   c.items.forEach(function(i){ i.actual=0; }); c.status='delivered'; c.officeNote=(document.getElementById('tNote').value||'').trim();
-  c.result={at:Date.now(), payment:draft.method==='none'?{method:'none',amount:0}:draft.method==='prepaid'?{method:'prepaid',amount:0}:{method:draft.method, amount:Math.round(amt*100)/100, owed:c.taskAmt||Math.round(amt*100)/100},
+  c.result={at:Date.now(), payment:draft.method==='none'?{method:'none',amount:0}:draft.method==='prepaid'?{method:'prepaid',amount:0}:{method:draft.method, amount:amt, owed:c.taskAmt||amt},
     empties:{1:draft.e[1]||0, 2:draft.e[2]||0}, time:new Date().toLocaleTimeString('he-IL',{hour:'2-digit',minute:'2-digit'}), done:done};
   if(draft.loan[1] || draft.loan[2]) c.result.loan={1:draft.loan[1], 2:draft.loan[2]};
   if(c.officeTask) taskAck(c.officeTask,'done', done||'בוצע');
   after('✓ בוצע: '+c.name);
 }
 /* the office's tasks: they wait in the bot card until the driver adds them (#25 — the driver accepts every order) */
-async function taskAck(id,status,result){ try{ var r=await botFetch('/api/task/'+encodeURIComponent(id),{method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({status:status, result:result||''})}); return r.ok; }catch(e){ return false; } }
+/* #781: a word said with no reception was lost — the office went on seeing a task that was done as open, and the phone offered it to him again. It is kept on the phone (one for a task:
+   the last one is the truth) and goes when it can, also after the app was closed. → true when the office has it (or will never take it) */
+var ACK_LS='gazgal-drv-acks', ackQ=lsGet(ACK_LS,{}), ackRun={}, ackDone={};
+function taskAck(id,status,result){ result=String(result||'').slice(0,300); var e=ackQ[id]; if(!(e && e.s===status && e.r===result)){ ackQ[id]={s:status, r:result, at:Date.now()}; lsSet(ACK_LS,ackQ); } return ackGo(id); }
+function ackGo(id){ if(!ackRun[id]){ var end=function(){ delete ackRun[id]; }; ackRun[id]=ackSend(id).then(function(ok){ end(); return ok; }, function(){ end(); return false; }); } return ackRun[id]; }
+async function ackSend(id){ var e; if(!BOT_API || bot.status!=='active') return false;
+  while((e=ackQ[id])){ var st=0; try{ st=(await botFetch('/api/task/'+encodeURIComponent(id),{method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({status:e.s, result:e.r})})).status; }catch(x){}
+    var v=sentOk(st); if(!v) return false;
+    if(ackQ[id]===e){ delete ackQ[id]; ackDone[id]=Date.now(); lsSet(ACK_LS,ackQ); return true; } }   /* something else was said meanwhile: that goes now */
+  return true; }
+function flushAcks(){ return Promise.all(Object.keys(ackQ).map(function(id){ if(Date.now()-ackQ[id].at>4*864e5){ delete ackQ[id]; lsSet(ACK_LS,ackQ); return; } return ackGo(id); })); }
+function acksWait(){ var now=Date.now(); return Object.keys(ackQ).filter(function(k){ return now-ackQ[k].at>15000; }).length; }   /* not the seconds it takes to go */
+/* an order another driver handed me, and I closed: he and the office are told, until they have it */
+function handWords(){ state.stops.forEach(function(s){ if(!s.handFrom || s.status==='pending' || s.handAcked || !s.officeTask) return; var r=s.result||{}, d=s.status==='delivered';
+  taskAck(s.officeTask, d?'done':'failed', d?'סופקה':(r.reason||'')+(r.text?' — '+r.text:'')).then(function(ok){ if(ok && s.status!=='pending'){ s.handAcked=true; save(); } }); }); }
 
 /* ================= FEEDBACK #45 / #46: the route follows the driver's choice =================
    ⤒ or dragging a stop keeps it where the driver put it and re-orders everything after it by the map, from it.
@@ -4633,12 +4835,14 @@ document.addEventListener('click',function(ev){
   if(t.id==='bshAdd'){ loadBashan(true); return; }
   if(ds.bshj){ var ap=!!bot.bshAppend; closeSheet(); loadBashanJournal(ds.bshj, ap); return; }
   if(t.id==='restoreDay'){ restoreDay(); return; }
+  if(t.id==='restoreNo'){ restoreNo(); return; }
   if(t.id==='okByPhone'){ var who=(document.getElementById('okWho').value||'').trim(), sp=byId(draft.stop);
     if(!who){ showErr('okErr','כתוב מי במשרד אישר.'); return; }
     sp.needsOk=false; sp.okBy=who+' (בטלפון)'; after('✓ אושר ע״י '+who+' — אפשר לספק'); return; }
   if(t.id==='okRecheck'){ pollRequests().then(function(){ var sp=byId(draft.stop); if(sp && !sp.needsOk){ closeSheet(); render(); } else toast('עוד אין תשובה מהמשרד'); }); return; }
   if(ds.urgent){ officeIn=null; var us=byId(ds.urgent); if(us) botAck('added', '🚨 '+us.name+' — הבא בתור'); urgentRoute(ds.urgent); return; }
   if(ds.hkit){ draft.kit=ds.hkit==='1'; press('[data-hkit]',t); updHotAmt(); return; }
+  if(ds.hauto){ updHotAmt(); return; }
   if(ds.activej!==undefined){ state.activeJ=ds.activej||null; goRoute(); state.view='route'; save(); closeSheet(); render(); window.scrollTo(0,0);
     toast(state.activeJ ? 'מציג את יומן '+state.activeJ : 'מציג את כל היומנים'); return; }
   if(ds.deljournal){ var dno=ds.deljournal, handled=stopsOf(dno).filter(function(x){ return x.status!=='pending' && !x.hot; });
@@ -4650,16 +4854,19 @@ document.addEventListener('click',function(ev){
     if(state.activeJ===rj || state.journals.length<2) state.activeJ=null;
     if(state.journal===rj){ var nj=state.journals[0];
       if(nj){ state.journal=nj.no; state.date=nj.date||state.date; state.check=nj.check||null; state.stops.forEach(function(x){ if(x.hot && x.journal===rj) x.journal=nj.no; }); }
-      else { state=migrate(Object.assign(fresh(state), {start:state.start, day:state.day, facility:state.facility, dayNote:state.dayNote})); } }
+      else { bot.restoreKnown=true; bot.restore=null;   /* the copy on the server is of this same day */
+        if(state.stops.length){ Object.assign(state, {source:'none', journal:'', date:'', check:null, journals:[]}); state.stops.forEach(function(x){ if(x.journal===rj) x.journal=''; }); }
+        else state=migrate(Object.assign(fresh(state), {start:state.start, day:state.day, facility:state.facility, dayNote:state.dayNote})); } }
     after('יומן '+rj+' הוסר'); return; }
-  if(t.id==='confirmResetDay'){ if(t.disabled || ((document.getElementById('resetWord')||{}).value||'').trim()!=='נקה') return; var kept=state; clearPhotos();
+  if(t.id==='confirmResetDay'){ if(t.disabled || ((document.getElementById('resetWord')||{}).value||'').trim()!=='נקה') return; var kept=state; clearPhotos(); bot.restoreKnown=true; bot.restore=null;
     state=migrate(Object.assign(fresh(kept), {start:kept.start, day:kept.day, facility:kept.facility, dayNote:kept.dayNote}));
     after('נוקה. אפשר לייבא יומן מחדש.'); return; }
   if(t.id==='loadSample'){ var ks=state; state=migrate(Object.assign(sampleDay(), {phase:'morning', view:'route', start:ks.start, counts:ks.counts, memory:ks.memory})); after('נטען יומן לדוגמה — הנתונים מומצאים'); return; }
   if(t.id==='sharePdf'){ sharePdf(); return; }
   if(t.id==='savePdf'){ savePdf(); return; }
   if(t.id==='restoreArchive'){ restoreArchive(); return; }
-  if(t.id==='printDoc'){ printPages(); setTimeout(function(){ window.print(); }, 50); return; }
+  if(t.id==='printDoc'){ pdfTurn(function(){ return new Promise(function(done){ var end=function(){ window.removeEventListener('afterprint', end); done(); };   /* the pages stay until the printing window took them */
+      printPages(); window.addEventListener('afterprint', end); setTimeout(end, 5000); setTimeout(function(){ window.print(); }, 50); }); }).catch(function(){ toast('ההדפסה לא נפתחה. נסה שוב, או ״שמור PDF בטלפון״.'); }); return; }
   if(ds.start){ state.start=ds.start; save(); render(); return; }
   if(ds.sheet){ openSheet(ds.sheet, ds.preset); return; }
   if(ds.cpoint){ draft.point=ds.cpoint; press('[data-cpoint]',t); document.getElementById('cOther').hidden=(ds.cpoint!=='other'); document.getElementById('cTruck').hidden=(ds.cpoint!==ME()); updateCountMsg(); return; }
@@ -4739,7 +4946,7 @@ document.addEventListener('click',function(ev){
   if(ds.safety){ draft.safety=ds.safety; press('[data-safety]',t); return; }
   if(ds.upd){ updTap(ds.upd); return; }
   if(ds.bcfix){ t.disabled=true; bcFix(ds.bcfix).then(function(){ t.disabled=false; }); return; }
-  if(ds.bcok){ var bs=byId(sheetPreset); if(bs){ bs.custOk=bs.custChk=ds.bcok; bs.custBad=''; save(); render(); openSheet('bcard', bs.id); } return; }
+  if(ds.bcok){ var bs=byId(sheetPreset); if(bs){ bs.custOk=ds.bcok; bs.custChk=bs.custBad=''; save(); render(); openSheet('bcard', bs.id); } return; }
   if(ds.bshc){ bshPick(ds.bshc); return; }   /* 🔍 Q28: a Bashan customer picked in the hot order */
   if(ds.hpay){ draft.pay=ds.hpay; press('[data-hpay]',t); return; }
   if(ds.hpos){ draft.pos=ds.hpos; press('[data-hpos]',t); return; }
@@ -4803,7 +5010,7 @@ document.addEventListener('click',function(ev){
       acceptGeo(pos, acc); })
     .catch(function(e){ gm.textContent = e && e.message==='denied' ? 'אין הרשאת מיקום. בהגדרות הטלפון: מיקום דולק, והדפדפן מורשה להשתמש בו.' : 'לא התקבל GPS תוך 25 שניות. צא מהרכב, מתחת לשמיים פתוחים, ולחץ שוב.'; gm.style.color='var(--bad)'; });
     return; }
-  if(t.id==='backupNow'){ toast('מעלה…'); syncPlaces().then(syncStands).then(function(){ try{ flushDns(); }catch(e){} setTimeout(redraw, 2500); }); return; }
+  if(t.id==='backupNow'){ toast('מעלה…'); syncPlaces().then(syncStands).then(function(){ try{ flushDns(); flushSafety(); flushLate(); }catch(e){} setTimeout(redraw, 2500); }); return; }
   if(t.id==='mapPark'){ var mc=draft && byId(draft.stop); if(mc) mapPick(mc); return; }
   if(ds.geoforce){ var cand=draft && draft.geoCand; if(cand){ acceptGeo(cand.pos, cand.acc); delete draft.geoCand; } return; }
   if(t.id==='goRoute'){ startRoute(false); return; }
@@ -4822,9 +5029,9 @@ document.addEventListener('click',function(ev){
   if(t.id==='confirmFail'){ confirmFail(); return; }
   if(t.id==='confirmSafety'){ confirmSafety(); return; }
   if(t.id==='confirmHot'){ confirmHot(); return; }
-  if(t.id==='confirmReset'){ var wasReal=state.source==='pdf'; t.disabled=true;
+  if(t.id==='confirmReset'){ var wasReal=realDay(); t.disabled=true;
     closeDay().then(function(){ after(wasReal?'✓ היום נסגר ונשמר ב״דוחות קודמים״. ייבא את היומן של מחר.':'יום חדש. ייבא את היומן.'); setTimeout(function(){ applyUpdate(true); },3000); })
-      .catch(function(){ t.disabled=false; toast('השמירה בטלפון נכשלה — היום לא נמחק. נסה שוב.'); });
+      .catch(function(){ t.disabled=false; toast('⚠ השמירה בטלפון נכשלה. היום לא נמחק ונשאר פתוח. נסה שוב, ואם זה חוזר — לפנות מקום בטלפון', 7000); });
     return; }
   if(t.id==='copyRep'){
     var txt=reportText(report()), ta=document.getElementById('repText');
@@ -4874,8 +5081,9 @@ document.addEventListener('input',function(ev){
   }
   if(t.id==='cOther'){ draft.pointText=t.value.trim(); updateCountMsg(); }
   if(t.id==='cPlate'){ draft.plate=plateOk(t.value); document.querySelectorAll('[data-cplate]').forEach(function(b){ b.setAttribute('aria-pressed', b.dataset.cplate===draft.plate?'true':'false'); }); updateCountMsg(); }
-  if(t.dataset && t.dataset.price){ draft.price[t.dataset.price]=parseFloat(String(t.value).replace(',','.'))||0; refreshAmt(); }
-  if(t.id==='discPrice'){ var dv=parseFloat(String(t.value).replace(',','.')); draft.disc=(t.value.trim()==='' || isNaN(dv)) ? null : dv; refreshAmt(); }
+  if(t.dataset && t.dataset.price){ draft.price[t.dataset.price]=sumOf(t.value)||0; refreshAmt(); }
+  if(t.id==='hAmt'){ var ha=fdPrice(t.value), hau=hotSum(draft).auto; draft.amt = String(t.value).trim()==='' || isNaN(ha) || Math.round(ha*100)===Math.round(hau*100) ? null : Math.round(ha*100)/100; updHotAmt(true); }
+  if(t.id==='discPrice'){ var dv=sumOf(t.value); draft.disc=dv===null||dv!==dv ? null : dv; refreshAmt(); }
 });
 document.addEventListener('input',function(ev){
   var t=ev.target;
@@ -4884,10 +5092,10 @@ document.addEventListener('input',function(ev){
   if(t.id==='cashAmt'){ t.dataset.touched='1'; }
   if(t.id==='hoCash' || t.id==='hoNq' || t.id==='hoNote'){
     if(t.id==='hoNote') state.handover.note=t.value;
-    else { var raw=String(t.value).replace(',','.').trim(), v=t.id==='hoNq'?parseInt(raw,10):parseFloat(raw);
-      state.handover[t.id==='hoCash'?'cash':'nq'] = (raw===''||isNaN(v)||v<0) ? null : v; }
-    save(); var R=report(), m=document.getElementById('hoMsg'), nb=document.getElementById('hoNoteBox');
-    if(m) m.innerHTML=hoMsg(R); if(nb) nb.hidden=!hoGap(R);
+    else { var v=t.id==='hoNq'?parseInt(t.value,10):sumOf(t.value);
+      state.handover[t.id==='hoCash'?'cash':'nq'] = (v===null||isNaN(v)||v<0) ? null : v; }
+    save(); var R=report(), m=document.getElementById('hoMsg'), nb=document.getElementById('hoNoteBox'), hc=sumOf(document.getElementById('hoCash').value);
+    if(m) m.innerHTML=hc!==hc ? '<div class="note" style="color:var(--bad);font-weight:800">⚠ מזומן: '+SUM_ERR+'</div>' : hoMsg(R); if(nb) nb.hidden=!hoGap(R);
   }
   if(t.dataset && t.dataset.sw){ if(draft && draft.sw){ var cs=t.value.replace(/\D/g,'').slice(0,4); if(cs!==t.value) t.value=cs; draft.sw[t.dataset.sw]=cs?parseInt(cs,10):0; } }
   if(t.dataset && t.dataset.fac){ /* facility form fields */ if(draft && draft.fac){ var clean=t.value.replace(/\D/g,'').slice(0,4); if(clean!==t.value) t.value=clean; draft.fac[t.dataset.fac]=clean?parseInt(clean,10):null; } }
@@ -4899,8 +5107,10 @@ document.addEventListener('keydown',function(ev){
   var closed = nx && nx.closest('details') && !nx.closest('details').open;
   if(nx && !closed) nx.focus(); else t.blur();
 });
+document.addEventListener('focusin',function(ev){ var t=ev.target; if(t && t.id==='hAmt') setTimeout(function(){ try{ t.select(); }catch(e){} },0); });   /* one tap and he types over it */
 document.addEventListener('change',function(ev){
   var t=ev.target;
+  if(t.id==='hAmt'){ if(draft && isNaN(fdPrice(t.value))) document.getElementById('hAmtWhy').innerHTML='<b style="color:var(--bad)">⚠ '+SUM_ERR+'</b>'; else if(draft && draft.amt==null) updHotAmt(); return; }   /* left empty: the field shows what will be saved. Not clear: it stays, and he is told under it */
   if(t.dataset && t.dataset.prev){
     var pv={}, none=true; document.querySelectorAll('[data-prev]').forEach(function(x){ var r=x.value.replace(/\D/g,''); if(r) none=false; pv[x.dataset.prev]=r?parseInt(r,10):null; });
     pv.km=pv.km||0; pv.gm=pv.gm||0; if(pv.kt==null) pv.kt=pv.km; if(pv.gt==null) pv.gt=pv.gm;   /* no total = no empties */
