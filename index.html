@@ -711,7 +711,7 @@ function truckSave(plate,c){
   plate=plateOk(plate); if(plate.length<5) return;
   /* #125: a count pasted later (Eyal's morning messages) carries its own time and day, and never replaces a newer state */
   var T=trucks(), at=c.at||idMs(c)||Date.now(); if(T[plate] && (T[plate].at||0)>at) return;
-  T[plate]={v:c.v, at:at, day:c.day||dayOf(), moment:c.moment, time:c.time, by:c.by||state.driver||''}; lsSet('gazgal-trucks',T);
+  T[plate]={v:c.v, at:at, day:c.day||dayOf(), moment:c.moment, time:c.time, by:c.by||state.driver||'', of:c.of}; lsSet('gazgal-trucks',T);   /* of: put back now, but it is what was true then (delFac) */
   var d=lsGet('gazgal-trucks-dirty',[]); if(d.indexOf(plate)<0) d.push(plate); lsSet('gazgal-trucks-dirty',d);
   syncTrucks();
 }
@@ -742,9 +742,15 @@ function facRows(where){ var v=function(k){ return draft && draft.fac && draft.f
   return '<div class="field"><span class="lbl">כמה העמסתי / הורדתי</span>'+head+frow('lf','העמסתי מלאים')+frow('ue','הורדתי ריקים')+'</div></div>'+
     '<details class="amg"><summary>העמסתי ריקים / הורדתי מלאים</summary>'+head+frow('le','העמסתי ריקים')+frow('uf','הורדתי מלאים')+'</div></details>'; }
 function delFac(id){ var dfx=state.facility.filter(function(f){ return f.id===id; })[0];
-    /* #125, Jarvis: a deleted swap puts back what it changed — my truck, the point's truck, and both trucks' last state (as now) */
-    if(dfx && dfx.swap && dfx.prev){ var pv=dfx.prev; state.truck=pv.truck||dfx.fromTruck||''; lsSet('gazgal-my-truck', state.truck); var ppm=pointPlates(); if(pv.pp) ppm[ME()]=pv.pp; else delete ppm[ME()]; lsSet('gazgal-point-plates', ppm);
-      [[dfx.fromTruck, pv.old], [dfx.truck, pv.nw]].forEach(function(x){ if(x[0] && x[1]) truckSave(x[0], {at:Date.now(), v:x[1].v, day:x[1].day, moment:x[1].moment, time:x[1].time, by:x[1].by}); }); }
+    /* #125, Jarvis: a deleted swap puts back what it changed — my truck, the point's truck, and both trucks' last state (as now).
+       #808: a swap after it stays in force, so he is on ITS truck; what this one would have put back goes to that one, for when it is deleted too. And a truck's state that was written after this swap is newer than it: left as it is */
+    if(dfx && dfx.swap && dfx.prev){ var pv=dfx.prev, ms=idMs(dfx), T=trucks(), same=function(a,b){ return !!a && plateOk(a)===plateOk(b||''); },
+        nx=state.facility.filter(function(f){ return f.swap && f.prev && f.id!==id && idMs(f)>ms; }).sort(function(a,b){ return idMs(a)-idMs(b); }), n0=nx[0];
+      if(n0){ if(same(dfx.truck, n0.prev.truck)) n0.prev.truck=pv.truck||dfx.fromTruck||''; if(same(dfx.truck, n0.prev.pp)) n0.prev.pp=pv.pp; }
+      else { state.truck=pv.truck||dfx.fromTruck||''; lsSet('gazgal-my-truck', state.truck); var ppm=pointPlates(); if(pv.pp) ppm[ME()]=pv.pp; else delete ppm[ME()]; lsSet('gazgal-point-plates', ppm); }
+      [[dfx.fromTruck, pv.old], [dfx.truck, pv.nw]].forEach(function(x){ if(!x[0]) return; var g=nx.filter(function(f){ return same(x[0], f.fromTruck) || same(x[0], f.truck); })[0], now=T[plateOk(x[0])];
+        if(g){ if(same(x[0], g.fromTruck)) g.prev.old=x[1]; if(same(x[0], g.truck)) g.prev.nw=x[1]; }
+        else if(x[1] && !(now && (now.of||now.at||0)>ms+1)) truckSave(x[0], {at:Date.now(), of:x[1].of||x[1].at, v:x[1].v, day:x[1].day, moment:x[1].moment, time:x[1].time, by:x[1].by}); }); }
   state.facility=state.facility.filter(function(f){ return f.id!==id; }); delete photos['pink-'+id]; savePhotos(); save(); }
 function recordFac(o){
   var now=Date.now(), fid='F'+now, ftime=new Date(now).toLocaleTimeString('he-IL',{hour:'2-digit',minute:'2-digit'});
@@ -2211,25 +2217,30 @@ async function livePos(){
 
 /* ---- FEEDBACK #26: tomorrow's journal, sent by the office. It waits here; the driver loads it with one tap (#25). ---- */
 bot.journals=[]; bot.restore=null; bot.backupAt=0;
-async function pollEdits(){
-  if(!BOT_API || bot.status!=='active' || !state.stops.length) return;
-  try{ var r=await botFetch('/api/edits'); if(!r.ok) return; var es=(await r.json()).edits||[], ids=[], msgs=[];
-    es.forEach(function(e){ ids.push(e.id);
-      /* every point of the order, in whatever order they stand (#769): only the first one found was cancelled, or marked as paid. What was already closed is not changed */
-      var hit=state.stops.filter(function(x){ return String(x.orderNo||(x.hot?'':x.id))===String(e.o) && (!e.c || custNo(x)===e.c || !custNo(x)); }); if(!hit.length) return;
+/* a word of the office on an order → what to tell him ([] — it was done here already), or null: that order is not here now, and the word waits on the server */
+function officeWord(e){ var msgs=[];
+      /* every point of the order, in whatever order they stand (#769): only the first one found was cancelled, or marked as paid. What was already closed is not changed.
+         An order that is not here — his round did not come back from the copy yet, or another driver has it now — waits on the server: said to be received, it was lost (#841) */
+      var hit=state.stops.filter(function(x){ return String(x.orderNo||(x.hot?'':x.id))===String(e.o) && (!e.c || custNo(x)===e.c || !custNo(x)) && !(x.result && x.result.handId); }); if(!hit.length) return null;
       hit.slice().forEach(function(x){ splitKids(x).forEach(function(k){ if(hit.indexOf(k)<0) hit.push(k); }); });
+      /* done here already, and only the "received" did not get through: it is said again, and nothing is done twice (#843) */
+      var did=hit.some(function(x){ return (x.eds||[]).indexOf(e.id)>=0; }); if(did) return msgs; hit.forEach(function(x){ x.eds=(x.eds||[]).concat(e.id).slice(-30); });
       var open=hit.filter(function(x){ return x.status==='pending'; }), s=open[0]||hit[0];
       var at=new Date(e.at||Date.now()).toLocaleTimeString('he-IL',{hour:'2-digit',minute:'2-digit'}), who=(e.by||'המשרד')+' '+at;
       if(e.paid){ var op={a:e.paid.a||0, how:e.paid.how||'', by:who}, took=hit.some(tookMoney);
         hit.forEach(function(x){ x.officePaid=op; if(x.status==='pending'){ x.paidFlag=true; if(took) x.paidCheck=true; } });   /* the split's other points too (Jarvis, #476) */
         if(open.length) msgs.push('💳 '+s.name+' — שולם במשרד, לא גובים'+(took?'. ⚠ בנקודה שכבר סופקה נגבה כסף, לבדוק שלא גובים פעמיים':''));
-        else msgs.push('⚠ '+s.name+' — המשרד רשם ששולם במשרד, אבל כבר סגרת את העצירה. לבדוק עם המשרד שלא נגבה פעמיים.'); }
+        else msgs.push(hit.some(function(x){ return x.status==='delivered'; }) ? '⚠ '+s.name+' — המשרד רשם ששולם במשרד, אבל כבר סגרת את העצירה. לבדוק עם המשרד שלא נגבה פעמיים.' : '💳 '+s.name+' — שולם במשרד'); }
       if(e.note){ var word=e.note+(e.qty && open.length>1?' (פעם אחת לכל ההזמנה, לא בכל נקודה)':''); (open.length?open:[s]).forEach(function(x){ x.note=(x.note?x.note+' · ':'')+'משרד ('+who+'): '+word; }); msgs.push('📝 '+s.name+': '+e.note); }
       if(e.cancel && open.length){ open.forEach(function(x){ x.status='failed'; x.items.forEach(function(i){ i.actual=0; });
         x.result={reason:'בוטל במשרד', text:e.cancel+' ('+who+')', at:Date.now(), empties:{1:0,2:0}}; }); msgs.push('✕ '+s.name+' — בוטל במשרד'+(hit.some(function(x){ return x.status==='delivered'; })?' (מה שעוד לא סופק)':'')); }
-    });
+  return msgs; }
+async function pollEdits(){
+  if(!BOT_API || bot.status!=='active' || !state.stops.length) return;
+  try{ var r=await botFetch('/api/edits'); if(!r.ok) return; var es=(await r.json()).edits||[], ids=[], msgs=[];
+    es.forEach(function(e){ var m=officeWord(e); if(m){ ids.push(e.id); msgs=msgs.concat(m); } });
     if(!ids.length) return;
-    if(msgs.length){ save(); redraw(); toast(msgs.join(' · ')); try{ navigator.vibrate && navigator.vibrate([180,80,180]); }catch(e){} }
+    save(); if(msgs.length){ redraw(); toast(msgs.join(' · ')); try{ navigator.vibrate && navigator.vibrate([180,80,180]); }catch(e){} }
     await botFetch('/api/edits/ack',{method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({ids:ids})});
   }catch(e){}
 }
@@ -2342,13 +2353,13 @@ function restoreDay(){
   var b=bot.restore; if(!b) return;
   try{ var s=JSON.parse(b.data); if(!s || !s.stops) throw new Error('bad'); var mem=state.memory, here=state.source!=='sample' && state.stops.length>0;
     s=joinDay(migrate(s), state); s.memory=Object.assign({}, s.memory||{}, mem||{}); state=s; bot.restore=null; bot.restoreKnown=true; save();
-    after('✓ היום שוחזר: '+b.done+'/'+b.stops+' עצירות.'+(here?' מה שהיה בטלפון הזה נשאר.':'')+' צילומים (צ׳קים, עמדות) לא עוברים בגיבוי.'); }
+    after('✓ היום שוחזר: '+b.done+'/'+b.stops+' עצירות.'+(here?' מה שהיה בטלפון הזה נשאר.':'')+' צילומים (צ׳קים, עמדות) לא עוברים בגיבוי.'); pollOffice(); }   /* and what the office said meanwhile (#841) */
   catch(e){ toast('הגיבוי לא תקין — לא שוחזר'); }
 }
 
 /* ---- FEEDBACK #21: an order the driver typed himself waits for the office's OK before it can be supplied ---- */
 function reqText(s){
-  return 'הזמנה חדשה מהשטח (לא מהמשרד)\n'+s.name+(s.cust && !/^hot-/.test(s.cust)?' · צרכן '+s.cust:'')+'\n'+addr(s)+', '+s.city+'\n'+
+  return 'הזמנה חדשה מהשטח (לא מהמשרד)\n'+(s.okNo?'🔁 בקשה חוזרת. הדחייה הקודמת: '+s.okNo+'\n':'')+s.name+(s.cust && !/^hot-/.test(s.cust)?' · צרכן '+s.cust:'')+'\n'+addr(s)+', '+s.city+'\n'+
     s.items.filter(function(i){ return i.qty; }).map(function(i){ return i.qty+'×'+itemLabel(i); }).join(', ')+(sumWords(s)?'\n'+sumWords(s):'')+
     ((s.phones||[]).filter(Boolean).length?'\nטלפון: '+s.phones.filter(Boolean).join(', '):'')+(s.note?'\nהערה: '+s.note:'');
 }
@@ -2363,7 +2374,7 @@ async function pollRequests(){
   try{ var r=await botFetch('/api/requests'); if(!r.ok) return; var rs=(await r.json()).requests||[], changed=false;
     rs.forEach(function(q){ var s=state.stops.filter(function(x){ return x.reqId===q.id && x.needsOk; })[0]; if(!s || q.status==='pending') return;
       var qa=null; if(/^\{/.test(q.answer||'')){ try{ qa=JSON.parse(q.answer); }catch(e){} }
-      if(q.status==='approved'){ s.needsOk=false; s.okBy=q.answered_by||'המשרד';
+      if(q.status==='approved'){ s.needsOk=false; delete s.okNo; s.okBy=q.answered_by||'המשרד';
         /* FEEDBACK #76: the office completed the details — full name, customer number, phone, address */
         var fx=qa && qa.fix; if(fx){ if(fx.name) s.name=fx.name; if(fx.cust) s.cust=fx.cust; if(fx.street) s.street=fx.street; if(fx.house) s.house=fx.house;
           if(fx.city) s.city=fx.city; if(fx.phone){ s.phones=s.phones||['','']; if(s.phones.indexOf(fx.phone)<0) s.phones=[fx.phone].concat(s.phones.filter(Boolean)).slice(0,2); }
@@ -3517,14 +3528,15 @@ function restoreDeliver(c){ var f=c.status==='pending' && c.form0, v=f && f.v ||
   if(f.method){ var pb=document.querySelector('.sheet [data-pay="'+f.method+'"]'); if(pb) pb.click(); }
   /* what the customer handed over comes back only if it was typed; otherwise it follows the price — a quantity changed now changes it (Jarvis, #273) */
   var ka=el('cashAmt'); if(ka && v.cashTyped && v.cashAmt!=null && v.cashAmt!==''){ ka.value=v.cashAmt; ka.dataset.touched='1'; }
-  put('chqAmt',v.chqAmt); put('chqNo',v.chqNo); put('chqDue',v.chqDue);
+  var qa=el('chqAmt'); if(qa && v.chqTyped!==false && v.chqAmt!=null && v.chqAmt!==''){ qa.value=v.chqAmt; qa.dataset.touched='1'; }   /* a cheque too (#807) */
+  put('chqNo',v.chqNo); put('chqDue',v.chqDue);
   var h=document.querySelector('.sheet h2'); if(h) h.insertAdjacentHTML('afterend','<div class="okbox" id="reopenNote">↺ נפתח מחדש — כל מה שמילאת נשאר. משנים רק את מה שצריך.</div>'); }
 function refreshAmt(){
   var c=draft && draft.stop && byId(draft.stop); if(!c) return;
   var a=document.getElementById('dAmt'), da=dDue(c), db=settled(c) ? da : dBase(c), tb=document.getElementById('topBox'); if(tb) tb.hidden=!da;   /* paid already: shown only while there is an addition to collect (#770) */
   if(a) a.innerHTML=money(da)+(da<db?' <small style="font-family:var(--body);font-size:14px;text-decoration:line-through">'+money(db)+'</small>':'');
   var dl=document.getElementById('discList'); if(dl) dl.textContent=money(db);
-  var ca=document.getElementById('chqAmt'); if(ca) ca.value=da;
+  var ca=document.getElementById('chqAmt'); if(ca && !ca.dataset.touched) ca.value=da;   /* what he typed is what is written on the cheque (#807) */
   var ka=document.getElementById('cashAmt'); if(ka && !ka.dataset.touched) ka.value=da;
 }
 function openSheet(kind,preset){
@@ -3677,6 +3689,7 @@ function openSheet(kind,preset){
     draft={stop:c.id};
     html='<h2>⏳ ממתין לאישור המשרד — '+esc(c.name)+'</h2>'+
       '<div class="note" style="font-weight:800">ההזמנה לא הגיעה מהמשרד. לא מספקים עד שהמשרד בודק כרטיס, בדיקה תקנית וחוב, ומאשר.</div>'+
+      (c.okNo?'<div class="note" style="color:var(--bad);font-weight:800">✕ המשרד דחה את ההזמנה: '+esc(c.okNo)+'<br>פתחת אותה מחדש, ולכן נשלחת בקשה חוזרת.</div>':'')+
       '<p class="hint">'+(c.reqSent?'הבקשה נשלחה לדף המשרד. התשובה תגיע לכאן לבד.':'הבקשה עוד לא נשלחה — אין קליטה או שהטלפון לא מחובר לבוט. היא תישלח כשיהיה חיבור.')+'</p>'+
       '<button class="btn btn-accent" type="button" id="okRecheck">↻ בדוק אם אישרו</button>'+
       '<a class="btn btn-ghost linkbtn" href="tel:'+OFFICE_TEL+'">📞 התקשר למשרד</a>'+
@@ -3691,7 +3704,7 @@ function openSheet(kind,preset){
     codes.forEach(function(code){ draft.q[code]=ordered(c,code); });
     draft.e[1]=draft.q['1']; draft.e[2]=draft.q['2'];
     var f0=c.status==='pending' && c.form0;   /* reopened (↺): as he left it */
-    if(f0){ ['q','e','loan','price'].forEach(function(k){ if(f0[k]) draft[k]=JSON.parse(JSON.stringify(f0[k])); }); draft.extra=(f0.extra||[]).slice(); draft.pf=(f0.pf||[]).slice();
+    if(f0){ ['q','e','loan','price'].forEach(function(k){ if(f0[k]) draft[k]=Object.assign(draft[k], JSON.parse(JSON.stringify(f0[k]))); }); draft.extra=(f0.extra||[]).slice(); draft.pf=(f0.pf||[]).slice();
       draft.notHome=!!f0.notHome; draft.wantDn=!!f0.wantDn; draft.wantPc=!!f0.wantPc; }
     var payOpts = md==='verify' ? ['cash','cheque','office','bank','later','prepaid','unpaid'] : ['cash','cheque','office','bank','later','unpaid'];
     html='<h2>סופק — '+esc(c.name)+'</h2>'+
@@ -3717,7 +3730,7 @@ function openSheet(kind,preset){
         PAY_FOR.map(function(k){ return '<button type="button" class="chip" data-pfor="'+k+'" aria-pressed="'+(draft.pf.indexOf(k)>=0)+'">'+k+'</button>'; }).join('')+'</div>'+
         '<input class="inp" id="payFor" autocomplete="off" placeholder="פירוט — למשל: חוב מאוגוסט ₪200 (חובה ב״אחר״)"></div>'+
         payBoxes(c)
-      : payer ? '' : '<div class="okbox">'+(noCharge(c)?(c.amtBy?'✏️ בהזמנה הזאת הוקלד סכום 0. לא גובים בשטח.':'📋 ההזמנה הגיעה מבש״ן בלי מחיר (למשל מרכזייה) — לא גובים בשטח. המשרד מחייב.'):md==='credit'?'לקוח אשראי — לא גובים בשטח.':md==='standing'?'הוראת קבע — לא גובים בשטח.':c.officePaid?'💳 שולם במשרד'+(c.officePaid.a?' '+money(c.officePaid.a):'')+' ('+esc(c.officePaid.by||'')+') — לא גובים בשטח.':'שולם מראש — לא גובים בשטח.')+'</div>')+
+      : payer ? '' : (c.tookWas && md==='paid'?'<div class="note" style="color:var(--bad);font-weight:700">⚠ לפני שפתחת מחדש רשמת שקיבלת '+money(c.tookWas.a)+(c.tookWas.m==='cash'?' במזומן':' בצ׳ק')+'. המשרד רשם שההזמנה שולמה, ולכן הסכום לא ייכנס לקופה. לקחת כסף? החזר ללקוח, או כתוב בהערה למשרד.</div>':'')+'<div class="okbox">'+(noCharge(c)?(c.amtBy?'✏️ בהזמנה הזאת הוקלד סכום 0. לא גובים בשטח.':'📋 ההזמנה הגיעה מבש״ן בלי מחיר (למשל מרכזייה) — לא גובים בשטח. המשרד מחייב.'):md==='credit'?'לקוח אשראי — לא גובים בשטח.':md==='standing'?'הוראת קבע — לא גובים בשטח.':c.officePaid?'💳 שולם במשרד'+(c.officePaid.a?' '+money(c.officePaid.a):'')+' ('+esc(c.officePaid.by||'')+') — לא גובים בשטח.':'שולם מראש — לא גובים בשטח.')+'</div>')+
     (payer || md==='paid' ? topHtml(c) : '')+
     geoBlock(c)+
     '<div class="field"><label for="park">הערת חנייה (לא חובה)</label><textarea class="inp" id="park" placeholder="למשל: לחנות ברחוב המקביל, הבלונים מאחורי הבית">'+esc(parkOf(c))+'</textarea></div>'+
@@ -3874,7 +3887,7 @@ function showErr(id,msg){ var e=document.getElementById(id); e.hidden=false; e.t
    and amounts are today's), and only the driver's own input is laid back on top. Photos are not kept — taken again.
    A stop that was closed or changed meanwhile (the office cancelled, another phone, a re-order) is NOT restored, and the
    confirm functions check again before writing — so an interrupted sheet can never write onto a non-pending stop. */
-var APP_VER='3.59', RESUME_LS='gazgal-ui-resume', RESUME_KINDS=['deliver','fail','hot','task','mktask','count','facility','safety','split','fuel','fault','pastecounts','close','order'];
+var APP_VER='3.60', RESUME_LS='gazgal-ui-resume', RESUME_KINDS=['deliver','fail','hot','task','mktask','count','facility','safety','split','fuel','fault','pastecounts','close','order'];
 var STOP_KINDS=['deliver','fail','safety','split'];   /* these write to one stop — restored only while it is still pending */
 var sheetKind='', sheetPreset='', sheetStop='', resumeT=null, sheetDirty=false;
 /* #220 (problems 5, 6): a sheet with something typed in it asks before it is thrown — a tap outside or Android's back; "ביטול"
@@ -4054,6 +4067,8 @@ function splitSheet(s){
     '<p class="err" id="spErr" hidden></p>'+
     '<button class="btn btn-accent" type="button" data-splitgo="1">פצל</button><button class="btn btn-ghost btn-sm" type="button" data-close>ביטול</button>';
 }
+/* the form he had filled in and that ↺ brings back: its words and its payment stay, the quantities of what was ordered do not — how much is ordered here has just changed (#806) */
+function formCut(s, codes){ var f=s.form0; if(!f) return; delete f.e; codes.forEach(function(k){ if(f.q) delete f.q[k]; }); }
 function applySplit(){
   var s=byId(draft.split);   /* the split sheet keeps its stop in draft.split, not draft.stop */
   if(!s || s.status!=='pending'){ closeSheet(); render(); toast('⚠ העצירה כבר עודכנה בינתיים — בדוק אותה ברשימה'); return; }
@@ -4063,11 +4078,11 @@ function applySplit(){
   if(n1===n2){ showErr('spErr','שתי הנקודות באותו שם — שנה אחת מהן.'); return; }
   if(!moved){ showErr('spErr','לא הועבר אף מיכל לנקודה השנייה.'); return; }
   if(moved>=gasQty(s)){ showErr('spErr','כל המיכלים עברו לנקודה השנייה — השאר לפחות אחד כאן.'); return; }
-  var g0=gross(s.items,false), part=[], left=Object.assign({}, draft.mv);
+  var g0=gross(s.items,false), part=[], left=Object.assign({}, draft.mv); formCut(s, s.items.map(function(i){ return i.code; }));
   s.items.forEach(function(i){ var m=Math.min(i.qty||0, left[i.code]||0); if(m){ left[i.code]-=m; part.push({code:i.code, desc:i.desc, price:i.price, qty:m}); i.qty-=m; } });
   s.items=s.items.filter(function(i){ return i.qty>0; });
   var n=JSON.parse(JSON.stringify(s)); n.id=s.id+'-2'; n.orderNo=s.orderNo||(s.hot?'':s.id); n.splitOf=s.id; n.items=part; n.point=n2; n.status='pending'; n.result=null;
-  delete n.pt; delete n.geoHow; delete n.gs; delete n.gid; delete n.ak;
+  delete n.pt; delete n.geoHow; delete n.gs; delete n.gid; delete n.ak; delete n.form0;
   n.discGross = g0 ? Math.round((s.discGross||0)*gross(part,false)/g0*100)/100 : 0; s.discGross=Math.round(((s.discGross||0)-n.discGross)*100)/100;
   if(!s.orderNo && !s.hot) s.orderNo=s.id;
   s.point=n1;
@@ -4087,8 +4102,9 @@ function unsplit(id){
   kids.forEach(function(k){ k.items.forEach(function(i){ var ex=root.items.filter(function(x){ return x.code===i.code && x.price===i.price; })[0];
       if(ex) ex.qty+=i.qty; else root.items.push({code:i.code, desc:i.desc, price:i.price, qty:i.qty}); });
     root.discGross=Math.round(((root.discGross||0)+(k.discGross||0))*100)/100;
+    if(!root.form0 && k.form0) root.form0=k.form0;
     state.stops.splice(state.stops.indexOf(k),1); });
-  delete root.point; save(); render(); toast('הפיצול בוטל — חזרה להזמנה אחת');
+  formCut(root, root.items.map(function(i){ return i.code; })); delete root.point; save(); render(); toast('הפיצול בוטל — חזרה להזמנה אחת');
 }
 /* the report's single row for a split order */
 function mergedStop(s){
@@ -4137,7 +4153,7 @@ function confirmDeliver(){
   var ivq0=document.getElementById('invReq');
   c.form0={q:JSON.parse(JSON.stringify(draft.q)), e:{1:draft.e[1]||0, 2:draft.e[2]||0}, loan:{1:draft.loan[1]||0, 2:draft.loan[2]||0}, extra:draft.extra.slice(), price:JSON.parse(JSON.stringify(draft.price)),
     method:draft.method, pf:draft.pf.slice(), notHome:!!draft.notHome, wantDn:!!draft.wantDn, wantPc:!!draft.wantPc, inv:!!(ivq0 && ivq0.checked),
-    v:{offNote:gv('offNote'), invTo:gv('invTo'), discPrice:dRaw, discWhy:dWhy, payFor:pfT, cashAmt:draft.method==='cash'?gv('cashAmt'):'', cashTyped:!!((document.getElementById('cashAmt')||{}).dataset||{}).touched, chqAmt:draft.method==='cheque'?gv('chqAmt'):'', chqNo:gv('chqNo'), chqDue:gv('chqDue')}};
+    v:{offNote:gv('offNote'), invTo:gv('invTo'), discPrice:dRaw, discWhy:dWhy, payFor:pfT, cashAmt:draft.method==='cash'?gv('cashAmt'):'', cashTyped:!!((document.getElementById('cashAmt')||{}).dataset||{}).touched, chqAmt:draft.method==='cheque'?gv('chqAmt'):'', chqTyped:!!((document.getElementById('chqAmt')||{}).dataset||{}).touched, chqNo:gv('chqNo'), chqDue:gv('chqDue')}};
   /* the office wrote "paid" while this window was open, and he had already marked money in his hand: it is not dropped in silence */
   if(draft.asked && settled(c) && !due && (draft.method==='cash' || draft.method==='cheque') && !draft.paidSaid){ draft.paidSaid=true;
     showErr('dErr','בזמן שהחלון היה פתוח המשרד רשם שההזמנה שולמה, ולכן התשלום שסימנת לא ייכנס לקופה. לקחת כסף מהלקוח? החזר לו, או כתוב בהערה למשרד כמה לקחת. אחר כך לחץ שוב על ״אישור אספקה״.'); return; }
@@ -4167,7 +4183,7 @@ function confirmDeliver(){
   }
   if(pickOnly && pay.method==='none') pay.pickup=true;
   if(pickOnly) c.officeNote='לא סופק גז — רק נאספו ריקים'+(c.officeNote?' · '+c.officeNote:'');
-  touchDay(); c.items=items; c.status='delivered';
+  touchDay(); c.items=items; c.status='delivered'; delete c.tookWas;
   c.result={at:Date.now(), payment:pay, empties:{1:draft.e[1]||0, 2:draft.e[2]||0}, time:new Date().toLocaleTimeString('he-IL',{hour:'2-digit',minute:'2-digit'})};
   if(disc) c.result.disc=disc;
   if(draft.loan[1] || draft.loan[2]) c.result.loan={1:draft.loan[1], 2:draft.loan[2]};
@@ -4549,10 +4565,15 @@ async function dnShare(id, saveOnly, pc){
 function reopenStop(r){
   /* a delivery note already issued keeps its number — the report lists it as cancelled */
   if(r && r.dn){ r.dnVoid=(r.dnVoid||[]).concat([r.dn.no]); delete r.dn; delete photos['sig-'+r.id]; }
-  if(r){ r.status='pending'; r.result=null; r.items=r.items.filter(function(i){ return i.qty>0; }); delete photos['q-'+r.id]; savePhotos();
+  if(r){ var was=r.result||{}, p0=was.payment||{}, no=was.reason==='המשרד לא אישר';
+    r.status='pending'; r.result=null; r.items=r.items.filter(function(i){ return i.qty>0; }); delete photos['q-'+r.id]; savePhotos();
+    /* ↺ is not the office's OK: an order it refused is asked again, and waits for the answer. Why it refused stays in front of him (#839) */
+    if(no){ r.needsOk=true; r.okNo=was.text||'בלי סיבה'; r.reqId='rq-'+r.id+'-'+Date.now(); r.reqSent=false; delete r.okBy; }
+    /* the office wrote "paid" after he had closed it: open again, it is paid. Money he had written as taken is not dropped in silence */
+    if(r.officePaid && !r.paidFlag){ r.paidFlag=true; if((p0.method==='cash' || p0.method==='cheque') && !p0.top) r.tookWas={m:p0.method, a:p0.amount}; }
     if(r.officeTask){ delete r.handAcked; taskAck(r.officeTask,'added','נפתח מחדש'); }   /* open again: the office does not see it as done, and who handed it to him may take it back */
     state.stops.splice(state.stops.indexOf(r),1); var c2=cur(); state.stops.splice(c2?state.stops.indexOf(c2):state.stops.length,0,r);
-    save(); render(); window.scrollTo(0,0); toast('נפתח מחדש: '+r.name); }
+    save(); render(); window.scrollTo(0,0); toast(no ? '⏳ '+r.name+' — נפתח מחדש. מחכים שוב לאישור המשרד' : 'נפתח מחדש: '+r.name); if(no) flushRequests(); }
 }
 /* נדיר 03/11: "🤝 העבר לנהג אחר" (the technicians have it since #49). The order goes to the other driver's app, leaves my round as
    "הועברה ל…", his report says "למשוך מיומן ___", and ↺ takes it back while he has not closed it. Online only: nothing leaves my
@@ -4561,7 +4582,7 @@ function handBtn(s){
   if(!BOT_API || bot.status!=='active' || s.status!=='pending' || s.kind==='task' || s.splitOf || splitSibs(s).length || s.dn) return '';
   return '<button class="linkish" type="button" data-sheet="handover" data-preset="'+esc(s.id)+'">🤝 העבר לנהג אחר</button>';
 }
-function handStateText(r){ var st=r.handState||'new'; return st==='added'?'נכנסה לסבב שלו':st==='done'?'סופקה':st==='failed'?'לא סופקה'+(r.handNote?' — '+r.handNote:''):st==='cancelled'?'בוטלה'+(r.handNote?' — '+r.handNote:''):'מחכה שיוסיף לסבב'; }
+function handStateText(r){ var st=r.handState||'new'; return (r.handNow?'עברה הלאה ל'+r.handNow+' · ':'')+(st==='added'?'נכנסה לסבב שלו':st==='done'?'סופקה':st==='failed'?'לא סופקה'+(r.handNote?' — '+r.handNote:''):st==='cancelled'?'בוטלה'+(r.handNote?' — '+r.handNote:''):'מחכה שיוסיף לסבב'); }
 function handSheet(c){
   draft={stop:c.id, to:'', toName:''};
   loadHandPeers(c.id);
@@ -4569,6 +4590,7 @@ function handSheet(c){
     '<div class="field"><span class="lbl">למי?</span><div class="chips" id="handPeers" role="group" aria-label="נהג"><span class="muted">טוען…</span></div></div>'+
     '<div class="field"><label for="handNote">הערה לנהג (לא חובה)</label><input class="inp" id="handNote" autocomplete="off" maxlength="200"></div>'+
     '<p class="hint">ההזמנה יוצאת מהסבב שלך ומגיעה לאפליקציה שלו עם כל הפרטים. בדוח שלך: ״הועברה ל…״'+(handJournal(c)?', בדוח שלו: ״למשוך מיומן '+esc(handJournal(c))+'״':'')+'. התחרטת? ↺ ברשימת ״הושלמו״, כל עוד הוא לא סגר אותה.</p>'+
+    (c.needsOk?'<p class="hint">⏳ ההזמנה עוד מחכה לאישור המשרד. גם אצלו היא תחכה לאותו אישור.</p>':'')+
     '<p class="err" id="handErr" hidden></p>'+
     '<button class="btn btn-accent" type="button" id="confirmHand">🤝 העבר</button><button class="btn btn-ghost btn-sm" type="button" data-close>ביטול</button>';
 }
@@ -4585,23 +4607,37 @@ async function confirmHand(){
   if(!draft.to){ showErr('handErr','בחר נהג.'); return; }
   var btn=document.getElementById('confirmHand'), to=draft.to, toName=draft.toName, id=c.id, note=(document.getElementById('handNote').value||'').trim(); if(btn) btn.disabled=true;
   var stop={id:c.id, orderNo:ordNo(c), cust:c.cust, name:c.name, street:c.street, house:c.house, ent:c.ent, apt:c.apt, city:c.city, hood:c.hood, type:c.type, paidFlag:c.paidFlag, discGross:c.discGross,
-    items:c.items.map(function(i){ return {code:i.code, qty:i.qty, price:i.price, desc:i.desc}; }), note:[c.note, c.amtBy?sumWords(c):''].filter(Boolean).join(' · '), phones:c.phones};
+    items:c.items.map(function(i){ return {code:i.code, qty:i.qty, price:i.price, desc:i.desc}; }), note:[c.note, c.amtBy?sumWords(c):''].filter(Boolean).join(' · '), phones:c.phones,
+    officePaid:c.officePaid||undefined, needsOk:c.needsOk||undefined, reqId:c.reqId||undefined, okBy:c.needsOk?undefined:c.okBy||undefined};
   var j=null, st=0;
-  try{ var r=await botFetch('/api/driver/handover',{method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({to:to, note:note, journal:handJournal(c), hid:id+'|'+dayOf()+'|'+to, stop:stop})}); st=r.status; if(r.ok) j=await r.json(); }catch(e){}
-  if(!j){ if(btn) btn.disabled=false; showErr('handErr', st ? 'ההעברה נדחתה. ההזמנה נשארה אצלך.' : 'אין קליטה. ההזמנה נשארה אצלך — נסה שוב.'); return; }
+  try{ var r=await botFetch('/api/driver/handover',{method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({to:to, note:note, journal:handJournal(c), hid:id+'|'+dayOf()+'|'+to, by:c.officeTask||'', stop:stop})}); st=r.status; j=await r.json().catch(function(){ return null; }); }catch(e){}
+  /* the answer to an earlier try was lost, and that driver has it already: it is written here as it is there, and nobody else gets it */
+  var was=st===409 && j && j.id ? j : null, ok=was || (st===200 && j);
+  if(!ok){ if(btn) btn.disabled=false; showErr('handErr', st ? handWhy(st===409 && j) : 'אין קליטה. ההזמנה נשארה אצלך — נסה שוב.'); if(st===409) pollMore(); return; }
   c=byId(id); if(!c || c.status!=='pending') return;   /* closed meanwhile: nothing here to change */
   touchDay();
   c.items.forEach(function(i){ i.actual=0; }); c.status='failed';
-  c.result={at:Date.now(), reason:'הועברה ל'+(j.to||toName), text:note, empties:{1:0,2:0}, handId:j.id, handedTo:j.to||toName, handState:'new'};
+  c.result={at:Date.now(), reason:'הועברה ל'+(j.to||toName), text:was?'':note, empties:{1:0,2:0}, handId:j.id, handedTo:j.to||toName, handState:was?'added':'new', handNow:j.now||''};
   metricsDone(c.id);
-  after('🤝 '+c.name+' — הועברה ל'+(j.to||toName));
+  after(was ? '⚠ '+c.name+' — כבר אצל '+(j.now||j.to)+'. ההעברה הקודמת נקלטה, ולכן לא נשלחה ל'+toName : '🤝 '+c.name+' — הועברה ל'+(j.to||toName)+(j.now ? ', ועכשיו היא אצל '+j.now : ''));
+  if(was || j.now) pollMore();   /* and what became of it there */
 }
+/* why the server said no: what happened to the order, and not only that it was refused */
+function handWhy(j){ var e=j&&j.error, why=j&&j.why ? ': '+j.why : '';
+  return e==='cancelled' ? 'המשרד ביטל את ההזמנה'+why+'.' : e==='denied' ? 'המשרד לא אישר את ההזמנה'+why+'.' : e==='taken' ? (j.to||'הנהג')+' כבר החזיר את ההזמנה אליו. היא יורדת מהסבב שלך.' : 'ההעברה נדחתה. ההזמנה נשארה אצלך.'; }
+/* what I handed is mine again (the server says so), and nobody else has it: it never stays here as "handed". off — the office cancelled it meanwhile: its word is taken in at once,
+   and not at the next poll, or a cancelled order would stand open until then (Jarvis, #852). → what to tell him */
+function handHome(s, off){ var L=state.stops; L.splice(L.indexOf(s),1); var c=cur(); s.status='pending'; s.result=null; L.splice(c?L.indexOf(c)+1:L.length,0,s);
+  if(s.officeTask){ delete s.handAcked; taskAck(s.officeTask,'added','נפתח מחדש'); }
+  var w=off && officeWord(off); return w && w.length ? w : ['↩ '+s.name+' — חזרה אליך']; }
 /* ↺ on what I handed: the server decides — he may have closed it already */
 async function takeBackHand(r){
   var h=r.result, st=0, j=null;
   try{ var a=await botFetch('/api/driver/handover/cancel',{method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({id:h.handId})}); st=a.status; j=await a.json().catch(function(){ return null; }); }catch(e){}
-  if(st===200){ reopenStop(r); return; }
-  toast(st===409 ? (h.handedTo||'הנהג')+' כבר סגר את ההזמנה — אי אפשר להחזיר' : st ? 'לא הצלחתי להחזיר את ההזמנה' : 'אין קליטה — נסה שוב');
+  if(st===200){ if(j && j.rq && r.needsOk){ r.reqId=j.rq; r.reqSent=true; }   /* the other one asked the office again: its answer is to that request */
+    if(j && j.off){ var w=handHome(r, j.off); save(); render(); toast(w.join(' · ')); pollOffice(); return; }
+    reopenStop(r); pollOffice(); return; }   /* and what the office said while he had it */
+  toast(st===409 ? (j && j.error==='moved' ? (h.handedTo||'הנהג')+' העביר אותה הלאה ל'+j.now+' — לתאם עם '+j.now : (h.handNow||h.handedTo||'הנהג')+' כבר סגר את ההזמנה — אי אפשר להחזיר') : st ? 'לא הצלחתי להחזיר את ההזמנה' : 'אין קליטה — נסה שוב');
 }
 /* he adds it to his round. Already here: open — nothing to add; handed away by me before — it comes back; closed — said so */
 function takeHand(ot){
@@ -4625,9 +4661,10 @@ function handSync(jt){
     else if(s && !s.handWarned){ s.handWarned=true; changed=true; msgs.push('⚠ '+s.name+' — '+s.handFrom+' החזיר את ההזמנה, אבל כבר סגרת אותה. לתאם איתו עכשיו!'); } });
   handWords();
   (jt.sent||[]).forEach(function(x){ var s=state.stops.filter(function(y){ return y.result && y.result.handId===x.id; })[0], r=s&&s.result;
-    if(!r || r.handState===x.status) return; r.handState=x.status; r.handNote=x.result||''; changed=true;
-    if(x.status==='failed') msgs.push('⚠ '+s.name+' — '+(r.handedTo||'הנהג')+' לא סיפק: '+(x.result||''));
-    if(x.status==='cancelled') msgs.push('✕ '+s.name+' — '+(x.result||'ההעברה בוטלה')); });
+    if(!r) return; if(x.status==='cancelled'){ msgs=msgs.concat(handHome(s, x.off)); changed=true; return; }   /* he pressed ↺ and the answer was lost, or the office cancelled it on its way */
+    var now=x.now||'', on=now!==(r.handNow||''); if(r.handState===x.status && !on) return; r.handState=x.status; r.handNote=x.result||''; r.handNow=now; changed=true;
+    if(on && now) msgs.push('🤝 '+s.name+' — '+(r.handedTo||'הנהג')+' העביר אותה ל'+now);
+    if(x.status==='failed') msgs.push('⚠ '+s.name+' — '+(now||r.handedTo||'הנהג')+' לא סיפק: '+(x.result||'')); });
   if(changed){ save(); redraw(); }
   if(msgs.length){ toast(msgs.join(' · ')); try{ navigator.vibrate && navigator.vibrate([180,80,180]); }catch(e){} }
 }
@@ -4723,8 +4760,8 @@ async function ackSend(id){ var e; if(!BOT_API || bot.status!=='active') return 
 function flushAcks(){ return Promise.all(Object.keys(ackQ).map(function(id){ if(Date.now()-ackQ[id].at>4*864e5){ delete ackQ[id]; lsSet(ACK_LS,ackQ); return; } return ackGo(id); })); }
 function acksWait(){ var now=Date.now(); return Object.keys(ackQ).filter(function(k){ return now-ackQ[k].at>15000; }).length; }   /* not the seconds it takes to go */
 /* an order another driver handed me, and I closed: he and the office are told, until they have it */
-function handWords(){ state.stops.forEach(function(s){ if(!s.handFrom || s.status==='pending' || s.handAcked || !s.officeTask) return; var r=s.result||{}, d=s.status==='delivered';
-  taskAck(s.officeTask, d?'done':'failed', d?'סופקה':(r.reason||'')+(r.text?' — '+r.text:'')).then(function(ok){ if(ok && s.status!=='pending'){ s.handAcked=true; save(); } }); }); }
+function handWords(){ state.stops.forEach(function(s){ if(!s.handFrom || s.status==='pending' || s.handAcked || !s.officeTask) return; var now=s.result, r=now||{}, d=s.status==='delivered';
+  taskAck(s.officeTask, d?'done':'failed', d?'סופקה':(r.reason||'')+(r.text?' — '+r.text:'')).then(function(ok){ if(ok && s.status!=='pending' && s.result===now){ s.handAcked=true; save(); } }); }); }   /* closed in another way meanwhile: that is not said yet */
 
 /* ================= FEEDBACK #45 / #46: the route follows the driver's choice =================
    ⤒ or dragging a stop keeps it where the driver put it and re-orders everything after it by the map, from it.
@@ -4818,7 +4855,7 @@ document.addEventListener('click',function(ev){
       '<button class="btn btn-ghost btn-sm" type="button" data-close>אחר כך</button>';
     toast('נשמר ✓'); return; }
   if(ds.delfac){ var fi=state.facility.findIndex(function(f){ return f.id===ds.delfac; }), fx=state.facility[fi], fph=photos['pink-'+ds.delfac]; delFac(ds.delfac); render();
-    if(fx && !fx.swap) toastUndo('נמחק', function(){ state.facility.splice(Math.min(fi, state.facility.length), 0, fx); if(fph){ photos['pink-'+fx.id]=fph; savePhotos(); } save(); render(); toast('הוחזר'); }); else toast('נמחק');   /* #174: a plain record comes back; a truck swap moved trucks — not undone here */
+    if(fx && !fx.swap) toastUndo('נמחק', function(){ state.facility.splice(Math.min(fi, state.facility.length), 0, fx); if(fph){ photos['pink-'+fx.id]=fph; savePhotos(); } save(); render(); toast('הוחזר'); }); else toast(fx && fx.swap && state.truck ? 'ההחלפה נמחקה. המשאית שלך עכשיו: '+state.truck : 'נמחק');   /* #174: a plain record comes back; a truck swap moved trucks — not undone here */
     return; }
   if(ds.inbox){ openInboxMsg(ds.inbox); return; }
   if(t.id==='toggleLoc'){ try{ localStorage.setItem('gazgal-share-loc', shareLoc()?'0':'1'); }catch(e){} render(); sendLive(); toast(shareLoc()?'המיקום משותף עם המשרד בזמן הסבב':'המיקום לא נשלח יותר — רק התקדמות הסבב'); return; }
@@ -4838,7 +4875,7 @@ document.addEventListener('click',function(ev){
   if(t.id==='restoreNo'){ restoreNo(); return; }
   if(t.id==='okByPhone'){ var who=(document.getElementById('okWho').value||'').trim(), sp=byId(draft.stop);
     if(!who){ showErr('okErr','כתוב מי במשרד אישר.'); return; }
-    sp.needsOk=false; sp.okBy=who+' (בטלפון)'; after('✓ אושר ע״י '+who+' — אפשר לספק'); return; }
+    sp.needsOk=false; delete sp.okNo; sp.okBy=who+' (בטלפון)'; after('✓ אושר ע״י '+who+' — אפשר לספק'); return; }
   if(t.id==='okRecheck'){ pollRequests().then(function(){ var sp=byId(draft.stop); if(sp && !sp.needsOk){ closeSheet(); render(); } else toast('עוד אין תשובה מהמשרד'); }); return; }
   if(ds.urgent){ officeIn=null; var us=byId(ds.urgent); if(us) botAck('added', '🚨 '+us.name+' — הבא בתור'); urgentRoute(ds.urgent); return; }
   if(ds.hkit){ draft.kit=ds.hkit==='1'; press('[data-hkit]',t); updHotAmt(); return; }
@@ -5089,7 +5126,7 @@ document.addEventListener('input',function(ev){
   var t=ev.target;
   if(t.id==='dayNote'){ if(t.value.trim()) touchDay(); state.dayNote=t.value; save(); }   /* touchDay: written before the journal, it is of today, and stays (Jarvis, #727) */
   if(t.id==='payQ'){ drawPayHist(); }
-  if(t.id==='cashAmt'){ t.dataset.touched='1'; }
+  if(t.id==='cashAmt' || t.id==='chqAmt'){ t.dataset.touched='1'; }
   if(t.id==='hoCash' || t.id==='hoNq' || t.id==='hoNote'){
     if(t.id==='hoNote') state.handover.note=t.value;
     else { var v=t.id==='hoNq'?parseInt(t.value,10):sumOf(t.value);
