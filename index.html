@@ -357,6 +357,7 @@ var SAFETY_KINDS = ['ריח גז','דליפה / צינור פגוע','ווסת �
 var OFFICE_TEL = '0542222968';
 /* נדיר 19/11: "העברה בנקאית" — the customer transfers to the company's account; like "ישלם למשרד", the office checks it came in */
 var PAY = {cash:'מזומן', cheque:'צ׳ק', office:'אשראי דרך המשרד', bank:'העברה בנקאית', later:'ישלם למשרד', prepaid:'שולם מראש', unpaid:'לא שולם'};
+var TOP_FOR = 'תוספת להזמנה ששולמה';
 var PAY_FOR = ['קומפלט','מיכל זר','חוב קודם','אחר'];   /* office feedback מ2: what the money was for */
 /* נדיר 04/11: the Gazgal logo on the delivery note. Inline: html2canvas draws it without asking any server */
 var GAZGAL_LOGO='data:image/png;base64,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';
@@ -550,7 +551,7 @@ function cashTotals(){
   return t;
 }
 function payDetail(s){
-  var p=s.result.payment, out=PAY[p.method];
+  var p=s.result.payment, out=(p.top?'תוספת · ':'')+PAY[p.method];
   if(p.method==='cheque'){ if(p.no) out+=' מס׳ '+p.no; if(p.due) out+=' · לפירעון '+fmtD(p.due); if(!photos['q-'+s.id]) out+=' · ללא צילום'; }
   if(p.method==='bank' && photos['bk-'+s.id]) out+=' · 📎 עם צילום אישור';
   return out;
@@ -585,12 +586,66 @@ function readPhoto(file,cb){
     img.onerror=function(){ URL.revokeObjectURL(url); fail(); }; img.src=url; }
   viaImg();
 }
-/* the camera open and the app gone meanwhile (Android frees memory for the camera): said once it is back, with the way round */
-var CAM_LS='gazgal-cam-open';
-document.addEventListener('click',function(e){ var t=e.target; if(t && t.matches && t.matches('input[type=file][capture]')) try{ localStorage.setItem(CAM_LS, String(Date.now())); }catch(x){} },true);
+/* the camera open and the app gone meanwhile (Android frees memory for the camera): said once it is back, and from then on the camera is the one inside the app */
+var CAM_LS='gazgal-cam-open', CAMOWN_LS='gazgal-cam-own', camNo=false, camAt=0, camBack=null;   /* camNo: it did not open here · camAt: asked for, and not here yet · camBack: what the phone's back closes, while it is open */
+document.addEventListener('click',function(e){ var i=e.target; if(!i || i.type!=='file') return;
+  /* the screen may be drawn again while a camera or the gallery is open: the field he pressed is no longer in the page, and its photo reached nobody. It is put back for that one moment */
+  if(!i.gzKept){ i.gzKept=1; i.addEventListener('change',function(){ if(i.isConnected) return; var h=camHide(i); i.dispatchEvent(new Event('change',{bubbles:true})); h.remove(); }); }
+  if(!i.hasAttribute('capture')) return; if(!i.gzPhone && camOwn()){ e.preventDefault(); camOne(i); return; }
+  i.gzPhone=0; try{ localStorage.setItem(CAM_LS, String(Date.now())); }catch(x){} },true);
 document.addEventListener('visibilitychange',function(){ if(!document.hidden) setTimeout(function(){ try{ localStorage.removeItem(CAM_LS); }catch(x){} },1500); });
+function camHide(i){ var h=document.createElement('div'); h.hidden=true; h.appendChild(i); document.body.appendChild(h); return h; }
 function camLost(){ var t=0; try{ t=Number(localStorage.getItem(CAM_LS))||0; localStorage.removeItem(CAM_LS); }catch(x){}
-  if(t && Date.now()-t<15*60000) toast('📷 האפליקציה נסגרה כשהמצלמה הייתה פתוחה, והתמונה לא נשמרה. אפשר לצלם במצלמה של הטלפון ואז ״🖼️ מהגלריה״ — התמונה לא חובה.', 9000); }
+  if(!t || Date.now()-t>=15*60000) return; lsSet(CAMOWN_LS,{on:1, at:Date.now()});
+  toast(camOwn() ? '📷 הטלפון סגר את האפליקציה כשהמצלמה שלו נפתחה, והתמונה לא נשמרה. צלם אותה שוב: מעכשיו המצלמה נפתחת בתוך האפליקציה, כדי שזה לא יקרה שוב.' : '📷 האפליקציה נסגרה כשהמצלמה הייתה פתוחה, והתמונה לא נשמרה. אפשר לצלם במצלמה של הטלפון ואז ״🖼️ מהגלריה״ — התמונה לא חובה.', 9000); }
+/* 📷 the camera inside the app (נדיר 21/12: "המצלמה נפתחת מצלמת ואז כשאני שומר את התמונה הכל קורס"; #744 at the technicians'). The phone's camera is another app: to make
+   room for it Android closes ours, and the photo comes back to nobody. So on Android "📷 צלם" opens the camera here, in the app, which stays in front; the photo is kept at
+   900px either way. "📱 מצלמת הטלפון" on that screen opens the phone's, and is remembered, on a phone that never closed the app. An iPhone asks for leave to use the camera
+   almost every time, so there the phone's stays — until the day it closes the app */
+function camOwn(){ var md=navigator.mediaDevices, c=lsGet(CAMOWN_LS,null); if(camNo || !(md && md.getUserMedia)) return false; return c && c.on!=null ? !!c.on : /Android/i.test(navigator.userAgent); }
+function camPhone(){ var c=lsGet(CAMOWN_LS,null); if(!(c && c.on)) lsSet(CAMOWN_LS,{on:0, at:Date.now()}); }   /* the phone's camera from now on, unless it closed the app once */
+async function camOne(i){ if(camBack || Date.now()-camAt<8000) return; var my=camAt=Date.now();   /* two quick taps: one camera. A phone that never answers does not leave the button dead */
+  var st=null, no=false, off=false, B='color:#fff;background:transparent;border:1px solid rgba(255,255,255,.55);min-height:48px;font-size:16px;white-space:nowrap;padding:4px 14px', T=B.replace('transparent','rgba(0,0,0,.6)').replace('48px','52px')+';border-radius:26px';
+  try{ st=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}, width:{ideal:1920}}, audio:false}); }catch(e){ no=!!e && e.name==='NotAllowedError'; }
+  if(no) try{ off=(await navigator.permissions.query({name:'camera'})).state==='denied'; }catch(e){}
+  if(camAt!==my){ if(st) try{ st.getTracks().forEach(function(t){ t.stop(); }); }catch(e){} return; } camAt=0;   /* a later tap has its own camera */
+  if(!st){ camNo=true; if(off) camPhone(); var c=lsGet(CAMOWN_LS,null);   /* said no for good: not asked again every morning */
+    toast('📷 '+(no?'אין לאפליקציה הרשאה למצלמה':'המצלמה לא נפתחה כאן')+'. '+(c && c.on ? 'אפשר ללחוץ שוב ולצלם במצלמה של הטלפון, אבל הטלפון הזה עלול לסגור את האפליקציה'+(no?'. כדאי לאשר מצלמה בהגדרות הדפדפן.':'.') : 'לחץ שוב, ותיפתח המצלמה של הטלפון.'), c && c.on?9000:6000); return; }
+  var box=document.createElement('div'); box.className='ovl'; box.setAttribute('role','dialog'); box.setAttribute('aria-label','מצלמה'); box.style.cssText='position:fixed;inset:0;z-index:9999;background:#000;display:flex;flex-direction:column';
+  box.innerHTML='<div style="position:relative;flex:1;min-height:0"><video playsinline autoplay muted style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover"></video>'+
+    '<div style="position:absolute;left:12px;right:12px;bottom:12px;display:flex;justify-content:space-between;gap:10px"><button type="button" class="btn" data-cam="phone" style="'+T+'">📱 מצלמת הטלפון</button><button type="button" class="btn" data-cam="lamp" hidden aria-pressed="false" style="'+T+'"></button></div>'+
+    '<div data-cam="rv" hidden style="position:absolute;inset:0;background:#000;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:10px"><canvas role="img" aria-label="התמונה שצולמה" style="max-width:100%;flex:1;min-height:0;object-fit:contain"></canvas>'+
+      '<div style="color:#fff;font-weight:700;text-align:center">התמונה ברורה? אם לא — צלם שוב</div><button type="button" class="btn" data-cam="again" style="'+B+';font-size:18px;min-width:180px">↺ צלם שוב</button></div></div>'+
+    '<div style="display:flex;gap:10px;align-items:center;justify-content:space-between;padding:12px 12px calc(12px + env(safe-area-inset-bottom,0px));background:#111"><button type="button" class="btn" data-cam="x" style="'+B+'">✕ ביטול</button><button type="button" class="btn btn-accent" data-cam="shot" style="flex:1;font-size:22px;white-space:nowrap;padding:4px 12px">📸 צלם</button></div>';
+  var q=function(k){ return box.querySelector('[data-cam="'+k+'"]'); }, v=box.querySelector('video'), rv=q('rv'), cv=rv.querySelector('canvas'), shot=q('shot'), lamp=q('lamp'), closed=false, photo=null, seen=0, lit=false;
+  var tr=(st.getVideoTracks && st.getVideoTracks()[0])||null, light=function(on){ return tr.applyConstraints({advanced:[{torch:on}]}); };
+  var stop=function(){ if(lit) try{ light(false).catch(function(){}); }catch(e){} try{ st.getTracks().forEach(function(t){ t.stop(); }); }catch(e){} };
+  try{ v.srcObject=st; }catch(e){ stop(); camNo=true; toast('📷 המצלמה לא נפתחה כאן. לחץ שוב, ותיפתח המצלמה של הטלפון.', 6000); return; }
+  /* use: he pressed "✓ השתמש". Else no photo: "ביטול", the phone's back, the phone's camera instead, or the app was left */
+  var end=function(use, by){ if(closed) return; closed=true; stop(); v.srcObject=null; box.remove(); setTimeout(drawIt,0); cv.width=cv.height=0; window.removeEventListener('pagehide',gone); document.removeEventListener('visibilitychange',hid); camBack=null;
+    var step=function(){ if(!histDrop('cam')) histBack(1); };   /* our step in the history: taken back now, or once he is back in the app */
+    if(by==='away'){ document.addEventListener('visibilitychange',function f(){ if(document.hidden) return; document.removeEventListener('visibilitychange',f); step(); if(seen) toast('📷 התמונה לא נכנסה: המצלמה נסגרה לפני ״✓ השתמש״. צלם שוב.', 6000); }); return; }
+    if(by!=='back' && by!=='gone') step(); if(use && photo) camGive(i,photo); };
+  var gone=function(){ end(false,'gone'); }, hid=function(){ if(document.hidden) end(false,'away'); };   /* the camera is not left on when the phone locks, a call comes or he goes to another app */
+  window.addEventListener('pagehide',gone); document.addEventListener('visibilitychange',hid);
+  var say=function(){ lamp.setAttribute('aria-pressed', lit?'true':'false'); lamp.textContent=lit?'🔦 דולק':'🔦 פלאש'; lamp.style.background=lit?'#ffe58a':'rgba(0,0,0,.6)'; lamp.style.color=lit?'#111':'#fff'; };
+  var can=function(){ if(!closed && lamp.hidden) try{ lamp.hidden=!(tr && tr.getCapabilities && tr.getCapabilities().torch); }catch(e){} };   /* only where the phone can; some say so only once the picture runs */
+  say(); can(); v.addEventListener('playing',function(){ can(); setTimeout(can,700); setTimeout(can,2000); });
+  lamp.onclick=function(){ if(closed || !tr) return; var on=!lit; Promise.resolve().then(function(){ return light(on); }).then(function(){ lit=on; say(); },function(){ tr=null; lit=false; lamp.textContent='אין פלאש'; setTimeout(function(){ lamp.hidden=true; },1800); }); };
+  var look=function(on){ rv.hidden=!on; rv.style.display=on?'flex':'none'; shot.textContent=on?'✓ השתמש':'📸 צלם'; seen=on; photo=null; }; look(0);   /* seen: which photo is before him */
+  if(!v.videoWidth){ shot.style.opacity='.5'; v.addEventListener('loadeddata',function(){ shot.style.opacity=''; }); }   /* a tap before the picture runs takes nothing: the button does not look ready until then */
+  q('x').onclick=function(){ end(false); }; q('again').onclick=function(){ look(0); };
+  /* first the phone's camera: it opens only from inside the tap. The screen may have been drawn again meanwhile: the field is put back for it */
+  q('phone').onclick=function(){ if(closed) return; camPhone();
+    if(!i.isConnected){ var h=camHide(i), rm=function(){ setTimeout(function(){ h.remove(); },0); }; i.addEventListener('change',rm,{once:true}); i.addEventListener('cancel',rm,{once:true}); } i.gzPhone=1; i.click(); end(false); };
+  var nth=0; shot.onclick=function(){ if(closed) return; if(seen){ if(photo) end(true); return; } if(!v.videoWidth) return;
+    var k=Math.min(1,1600/Math.max(v.videoWidth,v.videoHeight)); cv.width=Math.round(v.videoWidth*k); cv.height=Math.round(v.videoHeight*k); cv.getContext('2d').drawImage(v,0,0,cv.width,cv.height); var me=++nth; look(me);
+    cv.toBlob(function(b){ if(closed || seen!==me) return; if(!b){ look(0); return; } photo=b; },'image/jpeg',0.9); };
+  document.body.appendChild(box); pushHist('cam'); camBack=function(){ end(false,'back'); }; }
+/* the photo goes where the phone's camera would have put it: into the field he pressed, and all that follows is as before */
+function camGive(i,b){ var f=new File([b],'photo.jpg',{type:'image/jpeg'}), own=false; try{ var d=new DataTransfer(); d.items.add(f); i.files=d.files; }catch(e){}
+  if(!(i.files && i.files.length)){ own=true; Object.defineProperty(i,'files',{value:[f], configurable:true}); }
+  i.dispatchEvent(new Event('change',{bubbles:true})); if(own) delete i.files; }
 /* two separate buttons: on Android a single image input often opens only the gallery */
 function photoPick(kind,label){
   return '<div class="photo"><label class="filebtn">📷 '+label+'<input type="file" accept="image/*" capture="environment" data-photo="'+kind+'"></label>'+
@@ -1071,10 +1126,12 @@ function paidRefresh(src, fresh){
     /* an order split in points: the open ones are paid too, or the driver collects twice (Jarvis, #476) — every time Bashan says
        paid, also when the first point is already delivered or was paid before this load (Jarvis, #486). Money already taken at
        the first point: said on the open point, to check before collecting again */
-    var took=x.status!=='pending' && x.result && x.result.payment && ['cash','cheque','bank','office'].indexOf(x.result.payment.method)>=0;
+    var took=tookMoney(x);
     splitKids(x).forEach(function(k){ if(k.paidFlag) return; k.paidFlag=true; k.receipt=b.receipt||x.receipt||0; if(took) k.paidCheck=true; n++; }); });
   return n;
 }
+/* money was already taken at this point */
+function tookMoney(x){ return x.status!=='pending' && !!(x.result && x.result.payment) && ['cash','cheque','bank','office'].indexOf(x.result.payment.method)>=0; }
 /* the open points split off this order — and off its split points, at any depth (Jarvis, #486) — not a hot order, not a task */
 function splitKids(s){ var out=[], seen={}, q=[s.id];
   while(q.length){ var id=q.shift(); if(seen[id]) continue; seen[id]=1;
@@ -1158,7 +1215,7 @@ async function applyJournal(res, append, src){
 function bashanOn(){ return !!BOT_API && bot.status==='active' && bot.bashan===true; }
 async function bashanCheck(){
   try{ var r=await botFetch('/api/pair'); if(!r.ok) return; var j=await r.json().catch(function(){ return {}; });
-    var on=j.bashan===true; if(on!==bot.bashan){ bot.bashan=on; lsSet(BSH_LS, on?1:0); if(!sheetKind) render(); } }catch(e){}
+    var on=j.bashan===true; if(on!==bot.bashan){ bot.bashan=on; lsSet(BSH_LS, on?1:0); redraw(); } }catch(e){}
 }
 /* paid before the driver comes = an order "בהזמנה" (01) with a receipt number in Bashan. Checked 09/12 on six months of
    orders: every 01 order has a receipt; 'כ' in "שולמה" is set mostly at the journal's closing, after the supply, and appears
@@ -1226,7 +1283,7 @@ async function geocode(q){
   if(Object.prototype.hasOwnProperty.call(geo,q)){ var gv=geo[q]; if(!(gv && gv.miss) && gv!==null) return gv; if(gv && Date.now()-gv.miss<7*864e5) return null; }
   var wait=1100-(Date.now()-lastGeoCall); if(wait>0) await sleep(wait);
   lastGeoCall=Date.now();
-  var r=await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=il&accept-language=he'+SOUTH+'&q='+encodeURIComponent(q));
+  var r=await limited('https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=il&accept-language=he'+SOUTH+'&q='+encodeURIComponent(q), {}, 8000);
   if(!r.ok) throw new Error('geo '+r.status);
   var j=await r.json(), p=(j && j[0]) ? [parseFloat(j[0].lat), parseFloat(j[0].lon)] : null;
   geo[q]=p || {miss:Date.now()}; saveGeo(); return p;
@@ -1249,7 +1306,7 @@ function sameStreet(j,m){ var a=gSkel(j), b=gSkel(m); if(!a || !b) return false;
 function sameCity(j,m){ var a=gNrm(j).replace(/ /g,''), b=gNrm(m).replace(/ /g,''); return !!a && !!b && (a===b || a.indexOf(b)>=0 || b.indexOf(a)>=0); }
 function cleanStreet(s){ return gNrm(String(s||'').split(/ - |\(/)[0].replace(/^(רח|רחוב|שד|שדרות)\s*['׳.]?\s+/,'')); }
 async function geoJson(url){ var wait=1100-(Date.now()-lastGeoCall); if(wait>0) await sleep(wait); lastGeoCall=Date.now();
-  var r=await fetch(url); if(!r.ok) throw new Error('geo '+r.status); return r.json(); }
+  var r=await limited(url, {}, 8000); if(!r.ok) throw new Error('geo '+r.status); return r.json(); }
 async function fuzzyStreet(street, house, city){
   var key='fz:'+street+'|'+house+'|'+city, v=geo[key];
   if(v && !v.miss) return v; if(v && v.miss && Date.now()-v.miss<7*864e5) return null;
@@ -1285,7 +1342,7 @@ var hoodBusy=false;
 async function fillHoods(){ if(hoodBusy) return; hoodBusy=true; var n=0;
   try{ var ps=state.stops.filter(function(s){ return s.pt && s.hood===undefined && !s.gs; });
     for(var i=0;i<ps.length;i++){ ps[i].hood=await hoodAt(ps[i].pt); if(ps[i].hood) n++; }
-    if(ps.length){ save(); if(n && !document.querySelector('.scrim')) render(); sendLiveSoon(); }
+    if(ps.length){ save(); if(n) redraw(); sendLiveSoon(); }
   }catch(e){} hoodBusy=false; }
 function sendLiveSoon(){ try{ if(typeof scheduleLive==='function') scheduleLive(); }catch(e){} }
 /* FEEDBACK #36/#37: a customer can have several named delivery points ("בית", "משק"). The first one is the default;
@@ -1344,7 +1401,7 @@ async function syncPlaces(){
         /* the server lacks something: send the merged copy, newer than the server's (also a server still on "newest wins" takes it) */
         if(!samePlace(mg, rem)){ mg.u=Date.now(); state.memory[it.cust]=mg; if(dt.indexOf(it.cust)<0) dt.push(it.cust); } });
       try{ localStorage.setItem('gazgal-places-dirty', JSON.stringify(dt)); localStorage.setItem('gazgal-places-since', String(j.now||Date.now())); }catch(e){}
-      if(changed){ try{ localStorage.setItem(KEY, JSON.stringify(state)); }catch(e){} if(!document.querySelector('.scrim')) render(); } }
+      if(changed){ try{ localStorage.setItem(KEY, JSON.stringify(state)); }catch(e){} redraw(); } }
   }catch(e){}
   var dt2=placesDirty();
   if(dt2.length){ try{
@@ -1374,7 +1431,7 @@ async function syncStands(){
     try{ var g=await botFetch('/api/stand/'+encodeURIComponent(c)); if(!g.ok) continue; var b=await g.blob();
       memPhotos[c]=await new Promise(function(res){ var fr=new FileReader(); fr.onload=function(){ res(fr.result); }; fr.readAsDataURL(b); });
       standMark(c, state.memory[c].ph); got++; }catch(e){} }
-  if(got){ savePhotos(); if(!document.querySelector('.scrim')) render(); }
+  if(got){ savePhotos(); redraw(); }
 }
 /* FEEDBACK #136: a saved point that is simply wrong is caught where the truth is — at "✓ סופק" the driver stands at the
    customer. A good fix (±30 m, standing) more than 250 m from the saved point is offered on the route screen (not a popup
@@ -1386,7 +1443,7 @@ async function checkPlace(c){ if(!ptOf(c)) return;
     if(!P.length || !ptOf(c) || acc>30 || (pos.coords.speed||0)>2) return;
     var d=Math.min.apply(null, P.map(function(p){ return dist([p.lat, p.lon], ll); })); if(d<0.25) return;
     state.farFix=farLive().filter(function(x){ return x.cust!==c.cust; }).concat([{cust:c.cust, id:c.id, name:c.name, point:c.point||'', ll:ll, acc:acc, m:Math.round(d*1000), at:Date.now()}]); save();
-    if(!document.querySelector('.scrim')) render(); }catch(e){} }
+    redraw(); }catch(e){} }
 /* an offer lives 24 hours (and a new day starts without them — fresh()) */
 function farLive(){ return (state.farFix||[]).filter(function(x){ return Date.now()-(x.at||0)<864e5; }); }
 function farNote(){ return farLive().map(function(x){ var far=x.m>=1000 ? (x.m/1000).toFixed(1)+' ק״מ' : x.m+' מ׳';
@@ -1608,7 +1665,7 @@ async function mapPick(c){
       '<button type="button" class="btn btn-ghost btn-sm" id="mpMe">📍 אני כאן</button>'+
       '<button type="button" class="btn btn-ghost btn-sm" id="mpX">ביטול</button></div>';
   document.body.appendChild(box);
-  var close=function(){ try{ box.remove(); }catch(e){} };
+  var close=function(){ try{ box.remove(); }catch(e){} setTimeout(drawIt,0); };
   box.querySelector('#mpX').onclick=close;
   try{ await loadLeaflet(); }catch(e){ close(); toast('אין חיבור למפה — נסה שוב כשיש קליטה'); return; }
   var ex=ptOf(c), how=ex?'חנייה':c.geoHow||'', start=ex?[ex.lat,ex.lon]:c.pt;
@@ -1691,8 +1748,22 @@ async function startPoint(fromHere){
   return START_FALLBACK[k];
 }
 function wake(){ try{ if(navigator.wakeLock) navigator.wakeLock.request('screen').catch(function(){}); }catch(e){} }
+/* the map's answer is laid over the route as it is when the answer comes, not as it was when it was asked (#766): an urgent stop he had closed meanwhile came back as a
+   second one — its money counted twice — and a task added meanwhile was gone. asked = the stops the map was asked about, order = the same ones as it put them. What was
+   closed since is not touched, what was added stays behind the stop it stands behind (at the end — at the end), and a route he changed by hand since stays as he put it */
+function layRoute(from, asked, order){
+  var now=routePending(), oth=others(), k=from ? now.indexOf(from) : -1, head=now.slice(0,k+1), rest=now.slice(k+1), here=function(x){ return rest.indexOf(x)>=0; };
+  if(from && oth.indexOf(from)>=0){ head=[from]; oth=oth.filter(function(x){ return x!==from; }); }   /* it belongs to a journal that is not shown now */
+  var was=asked.filter(here), behind={}, last='', end=[], out;
+  if(rest.filter(function(x){ return was.indexOf(x)>=0; }).some(function(x,i){ return x!==was[i]; })) return false;
+  rest.forEach(function(x){ if(was.indexOf(x)>=0) last=x.id; else (behind[last]=behind[last]||[]).push(x); });
+  if(last){ end=behind[last]||[]; delete behind[last]; }
+  out=behind['']||[]; order.filter(here).forEach(function(x){ out=out.concat([x], behind[x.id]||[]); });
+  state.stops=done().concat(head, out, end, oth); return true;
+}
+var MOVED_SINCE='הסדר השתנה בינתיים, אז השארתי אותו כמו שהוא';
 async function autoRoute(fromHere){
-  var app=document.getElementById('app'), ps=routePending(), rest0=others(), located=[], missing=[];
+  var app=document.getElementById('app'), ps=routePending(), located=[], missing=[];
   function prog(i){ app.innerHTML=topbar()+'<main><div class="loading"><div class="spin"></div>ממקם כתובות במפה… '+i+' / '+ps.length+
     '<span class="hint center">כתובת חדשה לוקחת כשנייה. כתובת שכבר נמצאה פעם נשמרת בטלפון.</span></div></main>'; }
   prog(0);
@@ -1702,9 +1773,9 @@ async function autoRoute(fromHere){
     for(var i=0;i<ps.length;i++){ prog(i+1); var L=await locate(ps[i]); setAt(ps[i], L); if(L.p) located.push({s:ps[i], p:L.p}); else missing.push(ps[i]); }
     app.innerHTML=topbar()+'<main><div class="loading"><div class="spin"></div>מחשב את הדרך הקצרה בכבישים…</div></main>';
     var r=await orderStops(start, located);
-    state.stops=done().concat(r.path.map(function(x){ return x.s; }), missing, rest0);
+    var laid=layRoute(null, ps, r.path.map(function(x){ return x.s; }).concat(missing));
     goRoute(); state.view='route'; save(); render(); window.scrollTo(0,0); wake(); fillHoods();
-    toast((r.road==='google'?'סודר לפי גוגל':r.road?'סודר לפי הכבישים':'סודר בקו אווירי (אין חיבור למפת הכבישים)')+' · כ־'+hmText(r.min)+' נהיגה כולל החזרה לאופקים'+(r.am?' · 🌅 '+r.am+' של בוקר קודם':'')+(missing.length?' · '+missing.length+' לא נמצאו, הם בסוף':''));
+    toast(!laid ? MOVED_SINCE : (r.road==='google'?'סודר לפי גוגל':r.road?'סודר לפי הכבישים':'סודר בקו אווירי (אין חיבור למפת הכבישים)')+' · כ־'+hmText(r.min)+' נהיגה כולל החזרה לאופקים'+(r.am?' · 🌅 '+r.am+' של בוקר קודם':'')+(missing.length?' · '+missing.length+' לא נמצאו, הם בסוף':''));
   }catch(e){
     startRoute(false);
     toast('אין גישה למפה — סודר לפי יישוב. אפשר לסדר ידנית עם ✋.');
@@ -1928,7 +1999,7 @@ async function checkHot(){ if(hotBusy || !bashanOn()) return; hotBusy=true; var 
     for(var i=0;i<L.length;i++){ var s=L[i], c=bcCustOf(s), r=await bshGet('customer/'+c); if(!r.k && !r.gone) break; if(bcCustOf(s)!==c) continue;
       s.custChk=c; s.custBad=s.custOk!==c && (r.gone || custWrong(s,r.k)) ? c : ''; ch=true; if(s.custBad) toast('⚠️ '+s.name+': מספר הלקוח לא תואם לבש״ן'); }
   }finally{ hotBusy=false; }
-  if(ch){ save(); if(!document.querySelector('.scrim')) render(); } }
+  if(ch){ save(); redraw(); } }
 /* the number on the order is someone else's: nothing of him is shown — who the customer probably is, and one tap to fix */
 async function bcOther(s, my){ var box=document.getElementById('bcBody'), c=bcCustOf(s); if(!box) return; if(s.custBad!==c){ s.custBad=s.custChk=c; save(); }
   var head='<div class="note" style="background:var(--bad-bg);color:var(--bad);font-weight:800">⚠️ מספר הלקוח בהזמנה ('+esc(c)+') לא תואם ללקוח הזה בבש״ן. כנראה נקרא לא נכון מהצילום.</div>', keep='<button class="btn btn-ghost btn-sm" type="button" data-bcok="'+esc(c)+'">המספר נכון — הצג את הכרטיס</button>';
@@ -1970,15 +2041,15 @@ function updHotAmt(){ var a=document.getElementById('hAmt'); if(!a||!draft||!dra
 /* 🚨 urgent: this stop goes next from wherever the driver is, and everything else is re-ordered from ITS location */
 async function urgentRoute(id){
   var s=byId(id); if(!s) return;
-  var arr=state.stops, c=cur(); arr.splice(arr.indexOf(s),1); arr.splice(c?arr.indexOf(c):arr.length,0,s);
+  var arr=state.stops; arr.splice(arr.indexOf(s),1); var c=cur(); arr.splice(c?arr.indexOf(c):arr.length,0,s);   /* taken out first: a new order that is already the first one was its own "before whom", and went one before the last (#780) */
   closeSheet(); save(); render(); window.scrollTo(0,0); toast('🚨 '+s.name+' — העצירה הבאה. מסדר את השאר ממנה…');
   try{
     var Lp=await placeOf(s); if(!Lp){ toast('🚨 '+s.name+' — הבאה (לא נמצאה במפה, השאר בלי שינוי)'); return; }
-    var rest=routePending().filter(function(x){ return x!==s; }), rest1=others().filter(function(x){ return x!==s; }), located=[], missing=[];
+    var rest=routePending().filter(function(x){ return x!==s; }), located=[], missing=[];
     for(var i=0;i<rest.length;i++){ var p2=await placeOf(rest[i]); if(p2) located.push({s:rest[i], p:p2}); else missing.push(rest[i]); }
     var r=await orderStops(Lp, located);
-    state.stops=done().concat([s], r.path.map(function(x){ return x.s; }), missing, rest1); save(); render();
-    toast('🚨 '+s.name+' הבאה, והשאר מסודר מהמקום שלה');
+    var laid=layRoute(s, rest, r.path.map(function(x){ return x.s; }).concat(missing)); save(); redraw();
+    toast(!laid ? MOVED_SINCE : s.status==='pending' ? '🚨 '+s.name+' הבאה, והשאר מסודר מהמקום שלה' : 'השאר סודר מהמקום של '+s.name);
   }catch(e){ toast('🚨 '+s.name+' — הבאה (אין גישה למפה, השאר בלי שינוי)'); }
 }
 
@@ -2000,7 +2071,16 @@ function botKey(){
   if(!k){ var a=new Uint8Array(32); crypto.getRandomValues(a); k=[].map.call(a,function(b){ return ('0'+b.toString(16)).slice(-2); }).join(''); try{ localStorage.setItem(BOT_KEY_LS,k); }catch(e){} }
   return k;
 }
-function botFetch(path,opt){ opt=opt||{}; opt.headers=Object.assign({authorization:'Bearer '+botKey()}, opt.headers||{}); return fetch(BOT_API+path,opt); }
+/* A line that takes the request and never answers: the screen waited with it (the journal, the map — a spinner and no button), and so did
+   the queue behind it. A question gives up after 25 s (the server itself gives Bashan 12). What he sends — a minute and a half, and more by
+   its size (2 KB a second): a weak line needs its time, and what is given up too early is sent twice. Once it answers — two minutes for the rest. */
+function bodySize(b){ var n=0; if(!b) return 0; if(typeof b==='string') return b.length; if(b.size>=0) return b.size; if(b.byteLength>=0) return b.byteLength;
+  if(b.forEach) b.forEach(function(v){ n+=(v && v.size) || String(v).length; }); return n; }
+function limited(url,opt,ms){ opt=opt||{}; if(opt.signal || !window.AbortController) return fetch(url,opt);
+  var c=new AbortController(), stop=function(){ c.abort(); }, t=setTimeout(stop, ms); opt.signal=c.signal;
+  return fetch(url,opt).then(function(r){ clearTimeout(t); setTimeout(stop, 120000); return r; }, function(e){ clearTimeout(t); throw e; }); }
+function botFetch(path,opt){ opt=opt||{}; opt.headers=Object.assign({authorization:'Bearer '+botKey()}, opt.headers||{});
+  return limited(BOT_API+path, opt, opt.method && opt.method!=='GET' ? 90000+bodySize(opt.body)/2 : 25000); }
 function setBotStatus(s){ bot.status=s; try{ localStorage.setItem('gazgal-bot-status',s); }catch(e){} }
 function saveInbox(){ try{ localStorage.setItem(INBOX_LS, JSON.stringify(bot.inbox.slice(-60))); }catch(e){} }
 function newCount(){ return bot.inbox.filter(function(m){ return m.status==='new'; }).length; }
@@ -2019,7 +2099,7 @@ async function pollInbox(quiet,force){
       if(i<0){ bot.inbox.push(m); if(m.status==='new') fresh++; } else bot.inbox[i]=Object.assign(bot.inbox[i], {status:m.status, result:m.result}); });
     saveInbox();
     if(fresh && !quiet){ toast('📥 '+(fresh>1?fresh+' הודעות חדשות':'הודעה חדשה')+' מהמשרד'); try{ navigator.vibrate && navigator.vibrate([180,80,180]); }catch(e){} }
-    if(newCount()!==before && !document.querySelector('.scrim')) render();
+    if(newCount()!==before) redraw();
   }catch(e){ /* no signal — try again next time */ }
 }
 function startPolling(){ if(bot.polling) clearInterval(bot.polling); if(bot.moreTimer) clearInterval(bot.moreTimer); if(!BOT_API || bot.status!=='active') return; bashanCheck(); pollInbox(true); pollMore(); checkRestore(); sendLive(); syncDn(); bot.polling=setInterval(function(){ if(!document.hidden){ pollInbox(); pollOffice(); } }, 60000);
@@ -2057,7 +2137,7 @@ function livePayload(pos){
     q:[qtyOf(x,'1',st==='done'), qtyOf(x,'2',st==='done')], k:x.kind==='task'?'task':undefined, tk:x.kind==='task'?String(x.task||'').slice(0,90):undefined, sv:x.kind==='task'?(x.dur||20):undefined};
     /* office feedback מ2: the order's amount and what was received · מ4: a discount · מ1: the driver's note to the office */
     o.md=mode(x); o.m = x.kind==='task' ? (x.taskAmt||0) : totalOf(x, st==='done'); if(x.kind==='task') o.tp=x.taskPay||'';
-    if(st==='done' && py) o.py={k:py.method, a:py.amount||0, f:payForText(py)||undefined};
+    if(st==='done' && py) o.py={k:py.method, a:py.amount||0, f:(payForText(py)+(py.top && /^(later|unpaid|prepaid)$/.test(py.method)?' ('+money(py.owed)+')':''))||undefined};   /* the office shows no amount for these three */
     if(r.disc) o.ds={l:r.disc.list, p:r.disc.price, r:r.disc.reason};
     var nt=[st==='failed'?[r.safety,r.text].filter(Boolean).join(' — '):'',x.kind==='task'&&r.done?'בוצע: '+r.done:'', x.officeNote||''].filter(Boolean).join(' · ');
     if(nt) o.nt=nt.slice(0,300);
@@ -2094,17 +2174,21 @@ async function pollEdits(){
   if(!BOT_API || bot.status!=='active' || !state.stops.length) return;
   try{ var r=await botFetch('/api/edits'); if(!r.ok) return; var es=(await r.json()).edits||[], ids=[], msgs=[];
     es.forEach(function(e){ ids.push(e.id);
-      var s=state.stops.filter(function(x){ return String(x.orderNo||(x.hot?'':x.id))===String(e.o) && (!e.c || custNo(x)===e.c || !custNo(x)); })[0]; if(!s) return;
+      /* every point of the order, in whatever order they stand (#769): only the first one found was cancelled, or marked as paid. What was already closed is not changed */
+      var hit=state.stops.filter(function(x){ return String(x.orderNo||(x.hot?'':x.id))===String(e.o) && (!e.c || custNo(x)===e.c || !custNo(x)); }); if(!hit.length) return;
+      hit.slice().forEach(function(x){ splitKids(x).forEach(function(k){ if(hit.indexOf(k)<0) hit.push(k); }); });
+      var open=hit.filter(function(x){ return x.status==='pending'; }), s=open[0]||hit[0];
       var at=new Date(e.at||Date.now()).toLocaleTimeString('he-IL',{hour:'2-digit',minute:'2-digit'}), who=(e.by||'המשרד')+' '+at;
-      if(e.paid){ s.officePaid={a:e.paid.a||0, how:e.paid.how||'', by:who};
-        if(s.status==='pending'){ s.paidFlag=true; splitKids(s).forEach(function(k){ k.paidFlag=true; k.officePaid=s.officePaid; }); msgs.push('💳 '+s.name+' — שולם במשרד, לא גובים'); }   /* the split's other points too (Jarvis, #476) */
+      if(e.paid){ var op={a:e.paid.a||0, how:e.paid.how||'', by:who}, took=hit.some(tookMoney);
+        hit.forEach(function(x){ x.officePaid=op; if(x.status==='pending'){ x.paidFlag=true; if(took) x.paidCheck=true; } });   /* the split's other points too (Jarvis, #476) */
+        if(open.length) msgs.push('💳 '+s.name+' — שולם במשרד, לא גובים'+(took?'. ⚠ בנקודה שכבר סופקה נגבה כסף, לבדוק שלא גובים פעמיים':''));
         else msgs.push('⚠ '+s.name+' — המשרד רשם ששולם במשרד, אבל כבר סגרת את העצירה. לבדוק עם המשרד שלא נגבה פעמיים.'); }
-      if(e.note){ s.note=(s.note?s.note+' · ':'')+'משרד ('+who+'): '+e.note; msgs.push('📝 '+s.name+': '+e.note); }
-      if(e.cancel && s.status==='pending'){ s.status='failed'; s.items.forEach(function(i){ i.actual=0; });
-        s.result={reason:'בוטל במשרד', text:e.cancel+' ('+who+')', at:Date.now(), empties:{1:0,2:0}}; msgs.push('✕ '+s.name+' — בוטל במשרד'); }
+      if(e.note){ var word=e.note+(e.qty && open.length>1?' (פעם אחת לכל ההזמנה, לא בכל נקודה)':''); (open.length?open:[s]).forEach(function(x){ x.note=(x.note?x.note+' · ':'')+'משרד ('+who+'): '+word; }); msgs.push('📝 '+s.name+': '+e.note); }
+      if(e.cancel && open.length){ open.forEach(function(x){ x.status='failed'; x.items.forEach(function(i){ i.actual=0; });
+        x.result={reason:'בוטל במשרד', text:e.cancel+' ('+who+')', at:Date.now(), empties:{1:0,2:0}}; }); msgs.push('✕ '+s.name+' — בוטל במשרד'+(hit.some(function(x){ return x.status==='delivered'; })?' (מה שעוד לא סופק)':'')); }
     });
     if(!ids.length) return;
-    if(msgs.length){ save(); if(!document.querySelector('.scrim')) render(); toast(msgs.join(' · ')); try{ navigator.vibrate && navigator.vibrate([180,80,180]); }catch(e){} }
+    if(msgs.length){ save(); redraw(); toast(msgs.join(' · ')); try{ navigator.vibrate && navigator.vibrate([180,80,180]); }catch(e){} }
     await botFetch('/api/edits/ack',{method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({ids:ids})});
   }catch(e){}
 }
@@ -2120,7 +2204,7 @@ async function pollDebts(){ if(state.source!=='pdf') return;
   try{ var r=await botFetch('/api/debts',{method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({custs:cs})}); if(!r.ok) return;
     var m={}, ch=false; ((await r.json()).debts||[]).forEach(function(d){ m[d.cust]=d; });
     pending().forEach(function(x){ if(!custNo(x)) return; var d=m[custNo(x)]||null; if(JSON.stringify(d)!==JSON.stringify(x.debt||null)){ x.debt=d; ch=true; } });
-    if(ch){ save(); if(!document.querySelector('.scrim')) render(); } }catch(e){} }
+    if(ch){ save(); redraw(); } }catch(e){} }
 function debtHtml(x){ var d=x.debt; if(!d) return '';
   return '<div class="debtbox" role="alert">⛔ לקוח בחוב — '+money(d.over/100)+' באיחור '+d.late+' ימים (לפי בש״ן, '+esc(String(d.day||'').split('-').reverse().join('/'))+')'+
     (d.via==='parent'?'<br>החוב רשום על כרטיס החיוב שלו (כרטיס האב).':'')+'<br>לגבות לפני האספקה, או לתאם עם המשרד.</div>'; }
@@ -2129,10 +2213,10 @@ async function pollMore(){
   checkHot();   /* a hot order's customer number, against Bashan */
   try{
     var r=await botFetch('/api/journals'); if(r.ok){ var j=await r.json(), before=bot.journals.length; bot.journals=j.journals||[];
-      if(bot.journals.length>before) toast('📄 הגיע יומן מהמשרד'); if(bot.journals.length!==before && !document.querySelector('.scrim')) render(); }
+      if(bot.journals.length>before) toast('📄 הגיע יומן מהמשרד'); if(bot.journals.length!==before) redraw(); }
   }catch(e){}
   try{ var rt=await botFetch('/api/tasks'); if(rt.ok){ var jt=await rt.json(), had=(bot.tasks||[]).length; bot.tasks=(jt.tasks||[]).filter(function(x){ return !state.stops.some(function(s){ return s.officeTask===x.id; }); });
-    if(bot.tasks.length>had){ var nw=bot.tasks[bot.tasks.length-1], nwd=nw.data||{}; toast(nwd.kind==='driverorder' ? '🤝 '+(nwd.fromDriver||'נהג אחר')+' העביר לך הזמנה' : '🛠 מטלה חדשה מהמשרד'); try{ navigator.vibrate && navigator.vibrate([180,80,180]); }catch(e){} if(!document.querySelector('.scrim')) render(); }
+    if(bot.tasks.length>had){ var nw=bot.tasks[bot.tasks.length-1], nwd=nw.data||{}; toast(nwd.kind==='driverorder' ? '🤝 '+(nwd.fromDriver||'נהג אחר')+' העביר לך הזמנה' : '🛠 מטלה חדשה מהמשרד'); try{ navigator.vibrate && navigator.vibrate([180,80,180]); }catch(e){} redraw(); }
     handSync(jt); } }catch(e){}
   await pollOffice(); if(bot.backupDirty) await doBackup(); pollDebts();   /* the backup first — the server answers by it (Jarvis, #94) */
   syncPlaces().then(syncStands); flushOutbox(); backfillOutbox(); syncTrucks(); syncFleet(); syncCountLog();
@@ -2169,7 +2253,7 @@ async function doBackup(){
 async function checkRestore(){
   if(state.source==='pdf' || !BOT_API || bot.status!=='active') return;   /* only a phone with no day open is offered a restore */
   try{ var r=await botFetch('/api/backup'); if(!r.ok) return; var b=(await r.json()).backup;
-    if(b && b.day===todayStr() && b.stops>0){ bot.restore=b; if(!document.querySelector('.scrim')) render(); } }catch(e){}
+    if(b && b.day===todayStr() && b.stops>0){ bot.restore=b; redraw(); } }catch(e){}
 }
 function restoreDay(){
   var b=bot.restore; if(!b) return;
@@ -2205,7 +2289,7 @@ async function pollRequests(){
       else { s.needsOk=false; s.items.forEach(function(i){ i.actual=0; }); s.status='failed';
         s.result={reason:'המשרד לא אישר', text:(qa?qa.t:q.answer)||'', empties:{1:0,2:0}}; toast('✕ המשרד לא אישר: '+s.name); }
       changed=true; });
-    if(changed){ save(); if(!document.querySelector('.scrim')) render(); try{ navigator.vibrate && navigator.vibrate([180,80,180]); }catch(e){} }
+    if(changed){ save(); redraw(); try{ navigator.vibrate && navigator.vibrate([180,80,180]); }catch(e){} }
   }catch(e){}
 }
 document.addEventListener('visibilitychange',function(){ if(!document.hidden){ pollInbox(); pollOffice(); if(state.phase==='route') sendLive(); sendWaiting(); } });
@@ -2241,7 +2325,7 @@ async function pairAdmin(){
 async function pairStart(){
   if(!BOT_API){ toast('הבוט עוד לא מחובר לשרת'); return; }
   try{
-    var r=await fetch(BOT_API+'/api/pair',{method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({key:botKey(), name:(state.driver||'נהג')})});
+    var r=await limited(BOT_API+'/api/pair',{method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({key:botKey(), name:(state.driver||'נהג')})}, 25000);
     var j=await r.json();
     if(j.status==='active'){ setBotStatus('active'); closeSheet(); render(); toast('✓ מחובר לבוט המשרד'); startPolling(); return; }
     if(!j.code) throw new Error('no code');
@@ -2294,7 +2378,7 @@ function pokeWait(){ waitAt=0; refreshWait(); }
 function refreshWait(){ if(Date.now()-waitAt<5000) return; waitAt=Date.now();
   Promise.all([outbox().catch(function(){ return []; }), idbGet('kv','fleetOut').catch(function(){ return []; })]).then(function(r){
     var n=(r[0]||[]).length+((r[1])||[]).length;
-    if(n!==waitIdb){ waitIdb=n; if(!document.querySelector('.scrim')) render(); } }); }
+    if(n!==waitIdb){ waitIdb=n; redraw(); } }); }
 function pendingSend(){ if(typeof bot==='undefined' || !BOT_API || bot.status!=='active') return 0;
   var n=waitIdb+lsGet('gazgal-stand-dirty',[]).length+placesDirty().length;   /* day reports + fleet (IndexedDB) + photos, places, notes, safety, approvals */
   state.stops.forEach(function(x){ if(x.dn && x.dn.no && !x.dn.up) n++; if(x.result && x.result.safeUp===false) n++; if(x.needsOk && !x.reqSent) n++; });
@@ -2449,7 +2533,7 @@ async function flushClock(){ if(clkBusy || typeof bot==='undefined' || !BOT_API 
     if(!Q.length && !clkWait){ var g=await botFetch('/api/clock').catch(function(){ return null; }); if(g && g.ok){ var j=await g.json(), ins=j.rows.filter(function(x){ return x.kind==='in'; }), outs=j.rows.filter(function(x){ return x.kind==='out'; });
       lsSet(CLK_LS,{day:j.today, state:j.state, inAt:ins.length?Math.min.apply(null,ins.map(function(x){ return x.at; })):null, outAt:outs.length?Math.max.apply(null,outs.map(function(x){ return x.at; })):null}); } }
   }catch(e){}finally{ clkBusy=false; }
-  if(JSON.stringify(clockState())+lsGet(CLKQ_LS,[]).length!==before && !sheetKind) render(); }   /* only when something changed, and never under an open sheet */
+  if(JSON.stringify(clockState())+lsGet(CLKQ_LS,[]).length!==before) redraw(); }   /* only when something changed */
 window.addEventListener('online', function(){ flushClock(); }); setTimeout(flushClock, 2500);
 function viewEmpty(){
   return '<main><div class="hero"><span class="eyebrow">בוקר</span><h1>בוקר טוב</h1></div>'+clockCard()+
@@ -2550,7 +2634,7 @@ function viewRoute(){
     out+='<section><div class="sec"><h3>הושלמו · <span class="muted num">'+d.length+'</span></h3></div><div class="list">'+
     d.slice().reverse().map(function(s){ var r=s.result||{}, py=r.payment;
       var tg = s.status==='delivered'
-        ? '<span class="tag t-ok">סופק'+(py && py.method!=='none' ? ' · '+esc(PAY[py.method])+(py.method==='prepaid'?'':' '+money(py.amount)) : '')+'</span>'+(r.disc?' <span class="tag t-warn">הנחה</span>':'')+(s.dn?' <span class="tag t-info">🧾 '+dnNo(s.dn.no)+'</span>':'')+(s.docreq?' <span class="tag t-info">📨 '+(s.docreq.sent?'נשלח ללקוח':'ביקש '+esc(s.docreq.what||''))+'</span>':'')
+        ? '<span class="tag t-ok">סופק'+(py && py.method!=='none' ? ' · '+(py.top?'תוספת: ':'')+esc(PAY[py.method])+(py.method==='prepaid'?'':' '+money(py.amount)) : '')+'</span>'+(r.disc?' <span class="tag t-warn">הנחה</span>':'')+(s.dn?' <span class="tag t-info">🧾 '+dnNo(s.dn.no)+'</span>':'')+(s.docreq?' <span class="tag t-info">📨 '+(s.docreq.sent?'נשלח ללקוח':'ביקש '+esc(s.docreq.what||''))+'</span>':'')
         : r.handId ? '<span class="tag t-info">🤝 '+esc(r.reason||'')+' · '+esc(handStateText(r))+'</span>'
         : r.cancelled ? '<span class="tag t-warn">בוטל ע״י המשרד</span>' : '<span class="tag t-bad">לא סופק · '+esc(r.reason||'')+'</span>';
       /* 📨 the customer asks for an invoice / a receipt (נדיר 10/12): sent to him when Bashan makes it */
@@ -2653,7 +2737,8 @@ function withDay(D, ph, fn){ var ks=state, kp=photos; state=D; photos=ph||{}; tr
 function lastClose(){ try{ return JSON.parse(localStorage.getItem('gazgal-last-close')||'null'); }catch(e){ return null; } }
 function firstCount(point,moment){ return state.counts.filter(function(c){ return c.point===point && c.moment===moment; })[0]||null; }
 function payBucket(s){ if(s.result && s.result.paidWith){ var pw=byId(s.result.paidWith); if(pw && pw!==s && pw.result) s=pw; }
-  var m=s.result && s.result.payment && s.result.payment.method; return m==='cash'?'cash':m==='cheque'?'cheque':'rcpt'; }
+  var p=s.result && s.result.payment; return p && !p.top ? bucketOf(p.method) : 'rcpt'; }   /* an addition: the order itself was paid before */
+function bucketOf(m){ return m==='cash'?'cash':m==='cheque'?'cheque':'rcpt'; }
 function isoOf(d){ var m=/^(\d\d)\/(\d\d)\/(\d{4})$/.exec(d||''); return m ? m[3]+'-'+m[2]+'-'+m[1] : new Date().toISOString().slice(0,10); }
 function weekday(d){ var m=/^(\d\d)\/(\d\d)\/(\d{4})$/.exec(d||''); return m ? WEEKDAY[new Date(+m[3],+m[2]-1,+m[1]).getDay()] : ''; }
 function journalNos(){ return state.journals.length ? state.journals.map(function(j){ return j.no; }) : [state.journal]; }
@@ -2686,11 +2771,12 @@ function report(){
       if(tl && (tl[1]||tl[2])){ loan[1]+=tl[1]||0; loan[2]+=tl[2]||0; loans.push(s); } return; }
     var md=mode(s), b=by[md==='verify'?'collect':(md==='standing'?'credit':md)], bk=payBucket(s); b.n++;
     var ln=s.result.loan; if(ln && (ln[1]||ln[2])){ loan[1]+=ln[1]||0; loan[2]+=ln[2]||0; loans.push(s); }
-    s.items.forEach(function(i){ var a=i.actual||0;
-      if(i.code==='1'||i.code==='2'){ b['q'+i.code]+=a; q[i.code]+=a; pb[bk][i.code]+=a; }
+    var tp=topOf(s) ? s.result.payment : null;   /* #770: more than was paid for — the addition by how it was paid, the rest by how the order was */
+    s.items.forEach(function(i){ var a=i.actual||0, m=tp ? Math.max(0, a-(i.qty||0)) : 0;
+      if(i.code==='1'||i.code==='2'){ b['q'+i.code]+=a-m; q[i.code]+=a; pb[bk][i.code]+=a-m; if(m){ by.collect['q'+i.code]+=m; pb[bucketOf(tp.method)][i.code]+=m; } }
       if(AMG_KG[i.code]) amg[AMG_KG[i.code]]+=a;
       if(isDep(i) && a) kits.push({s:s, kg:i.code==='dep1'?'12':'48', n:a}); });
-    b.sum+=totalOf(s,true);
+    b.sum+=totalOf(s,true)-topOf(s); by.collect.sum+=topOf(s);
     e[1]+=s.result.empties[1]||0; e[2]+=s.result.empties[2]||0; });
   var open=firstCount(ME(),'יציאה'), eve=lastCount(ME(),'סוף יום');
   var prev = state.prevEve!==undefined ? state.prevEve : state.prevManual || state.truckPrev ||
@@ -2822,7 +2908,7 @@ function docHtml(){
     '<div class="sec2">פירוט פריקה / העמסה ברמפה ובמתקן</div>'+facLines(R)+
     '<div class="sec2">מכירה של קומפלטים</div>'+
     '<table class="wide"><thead><tr><th>צרכן</th><th>שם</th><th>12/48 ק״ג</th><th>כמות</th><th>אופן תשלום</th><th>הערות</th></tr></thead><tbody>'+
-      (R.kits.length ? R.kits.map(function(k){ return '<tr><td class="c">'+esc(custNo(k.s))+'</td><td>'+esc(k.s.name)+'</td><td class="c">'+k.kg+'</td><td class="c">'+k.n+'</td><td>'+esc(k.s.result.payment.method==='none'?'—':PAY[k.s.result.payment.method])+'</td><td>'+esc(k.s.officeNote||'')+'</td></tr>'; }).join('')
+      (R.kits.length ? R.kits.map(function(k){ return '<tr><td class="c">'+esc(custNo(k.s))+'</td><td>'+esc(k.s.name)+'</td><td class="c">'+k.kg+'</td><td class="c">'+k.n+'</td><td>'+esc(k.s.result.payment.method==='none'?'—':(k.s.result.payment.top?'שולם מראש · תוספת: ':'')+PAY[k.s.result.payment.method])+'</td><td>'+esc(k.s.officeNote||'')+'</td></tr>'; }).join('')
         : '<tr><td class="c" colspan="6">אין</td></tr>')+'</tbody></table>'+
     '<div class="sec2">הערות נוספות</div>'+autoNotes(R)+
     '<div class="row2" style="margin-top:14px">'+
@@ -2869,8 +2955,9 @@ function orderRow(s){
   var sup = dl ? cell(qtyOf(s,'1',true), qtyOf(s,'1',true)!==qtyOf(s,'1',false))+cell(qtyOf(s,'2',true), qtyOf(s,'2',true)!==qtyOf(s,'2',false))
     : '<td class="c" colspan="2"><b>'+(s.status==='failed'?(r.handId?esc(r.reason||''):r.cancelled?'בוטל ע״י המשרד':'לא סופק'):'לא טופל')+'</b></td>';
   var emp = dl ? cell(r.empties[1])+cell(r.empties[2]) : '<td></td><td></td>';
-  var pay = !dl ? '' : py.method==='none' ? esc(s.kind==='task'||py.pickup?'ללא תשלום':mode(s)==='credit'?'אשראי':mode(s)==='standing'?'הו״ק':'שולם מראש') :
-    esc(PAY[py.method])+(py.method==='prepaid'?'':' '+money(py.amount))+(py.method==='cheque' && py.no?' · מס׳ '+esc(py.no):'')+(py.method==='cheque' && py.due?' · '+esc(fmtD(py.due)):'');
+  var how=function(p){ return esc(PAY[p.method])+(p.method==='prepaid'?'':' '+money(p.amount))+(p.method==='cheque' && p.no?' · מס׳ '+esc(p.no):'')+(p.method==='cheque' && p.due?' · '+esc(fmtD(p.due)):''); };
+  var pay = !dl ? '' : py.method==='none' ? esc(s.kind==='task'||py.pickup?'ללא תשלום':mode(s)==='credit'?'אשראי':mode(s)==='standing'?'הו״ק':'שולם מראש') : (py.top?'שולם מראש · תוספת: ':'')+how(py);
+  (dl && r.tops || []).forEach(function(p){ pay+='<div>תוספת: '+how(p)+'</div>'; });
   var extra = s.items.filter(function(i){ return i.code!=='1' && i.code!=='2' && (i.qty || (dl && i.actual)); })
     .map(function(i){ return (i.qty?'הוזמן '+i.qty+' ':'')+(dl?'סופק '+(i.actual||0)+' ':'')+itemLabel(i); });
   if(dl && payGap(s)) pay+='<div class="chg"><b>'+esc(gapText(s))+'</b></div>';
@@ -3194,7 +3281,19 @@ function navbar(){
   function tab(k,ic,l){ return '<button class="tab" type="button" data-view="'+k+'"'+(v===k?' aria-current="page"':'')+'><b>'+ic+'</b>'+l+'</button>'; }
   return '<nav class="nav" aria-label="ניווט"><div class="in">'+tab('route',UI_ICO.truck,'סבב')+tab('stock',UI_ICO.box,'מלאי')+tab('cash',UI_ICO.cash,'קופה')+tab('end',UI_ICO.clip,'סוף יום')+'</div></nav>';
 }
-function render(){
+/* 👆 what comes by itself — a message of the office, a debt, a journal, a report that went up — is drawn only when it disturbs nothing: not under an open window, not over "טוען…", not
+   while his finger is on the screen (a button replaced under the finger loses the tap; seen at the technicians', 23/12) and not while he types on the screen itself (the field is
+   replaced, and the phone closes the keyboard). It waits, and is drawn the moment that is over. What follows something he did is drawn at once, by render() */
+var tapOn=false, tapT=0, drawWait=false;
+function busyNow(){ var e=document.activeElement; return tapOn || !!document.querySelector('.scrim,.ovl,#app>main>.loading') || !!(e && /^(INPUT|TEXTAREA)$/.test(e.tagName) && !/^(file|checkbox|radio)$/.test(e.type) && e.closest('#app')); }
+function redraw(){ if(busyNow()) drawWait=true; else render(); }
+function drawIt(){ if(drawWait && !busyNow()) render(); }
+function tapOff(){ clearTimeout(tapT); tapOn=false; drawIt(); }
+document.addEventListener('pointerdown', function(){ tapOn=true; clearTimeout(tapT); tapT=setTimeout(tapOff,1500); }, true);   /* a long press holds nothing for more than a moment */
+['pointerup','pointercancel'].forEach(function(n){ document.addEventListener(n, function(){ clearTimeout(tapT); tapT=setTimeout(tapOff,350); }, true); });
+document.addEventListener('click', function(){ tapOn=false; clearTimeout(tapT); tapT=setTimeout(drawIt,0); }, true);
+document.addEventListener('focusout', function(){ if(drawWait) setTimeout(drawIt,300); });
+function render(){ drawWait=false;
   document.body.classList.toggle('uifull', uiFullOn());   /* #220: the next PRs hang the simple view on this */
   refreshWait();
   var v=state.view;
@@ -3211,15 +3310,48 @@ function ordered(s,code){ return s.items.filter(function(i){ return i.code===cod
 function codesOf(c){ var cs=['1','2']; c.items.forEach(function(i){ if(cs.indexOf(i.code)<0) cs.push(i.code); }); (draft && draft.extra || []).forEach(function(k){ if(cs.indexOf(k)<0) cs.push(k); }); return cs; }
 function labelFor(c,code){ var ex=c.items.filter(function(i){ return i.code===code; })[0]; return ex ? itemLabel(ex) : (ITEM_NAME[code]||code); }
 function dPrice(c,code){ var ex=c.items.filter(function(i){ return i.code===code; })[0]; if(ex) return ex.price; return draft.price[code]!=null ? draft.price[code] : (code==='1'||code==='2' ? PRICE[code] : (prices[code]||priceOf(code))); }
+/* one line for every line of the journal: the same cylinder may stand in it twice at two prices, and only the first price was charged, on all of it (#772). What he
+   counted fills the lines in their order; what is more than was ordered goes to the first of them that has a price */
 function dItems(c){
   var out=[];
-  codesOf(c).forEach(function(code){ var ex=c.items.filter(function(i){ return i.code===code; })[0];
-    var qty=ex?ex.qty:0; if(qty || draft.q[code]) out.push({code:code, desc:ex?ex.desc:(ITEM_NAME[code]||code), qty:qty, price:dPrice(c,code), actual:draft.q[code]||0}); });
+  codesOf(c).forEach(function(code){ var L=c.items.filter(function(i){ return i.code===code; }), left=draft.q[code]||0;
+    var mine=L.length ? L.map(function(i){ var n=Math.min(left, i.qty||0); left-=n; return {code:code, desc:i.desc, qty:i.qty||0, price:i.price, actual:n}; })
+      : [{code:code, desc:ITEM_NAME[code]||code, qty:0, price:dPrice(c,code), actual:0}];
+    (mine.filter(function(i){ return i.price; })[0]||mine[0]).actual+=left;
+    out=out.concat(mine.filter(function(i){ return i.qty || i.actual; })); });
   return out;
 }
 /* the price list amount; dAmount is what is collected — lower only with a discount and its reason (office feedback מ4) */
-function dBase(c){ return Math.round((totalOf({items:dItems(c), discGross:c.discGross}, true)+(draft && draft.extraAmt || 0))*100)/100; }
+function dOwn(c){ return totalOf({items:dItems(c), discGross:c.discGross}, true); }
+function dBase(c){ return Math.round((dOwn(c)+(draft && draft.extraAmt || 0))*100)/100; }
 function dAmount(c){ var b=dBase(c), p=draft && draft.disc; return p!=null && p>=0 && p<b ? p : b; }
+/* 💰 #770: the order was settled before — at the office, in advance, or at its other point — and he supplies more than was settled: that addition is collected here, and
+   only it. The window said "paid", and the addition went with no payment and no debt. With two points: what the other one did not take stands against what this one takes
+   more, and an addition that was settled there is not asked for again */
+function settled(c){ return !collects(c) || !!(draft && draft.paidBy); }
+function topOf(x){ var p=x.result && x.result.payment; return p && p.top ? p.owed||0 : 0; }
+function topDue(c){ var payer=splitPayer(c), sum=dOwn(c)-totalOf(c,false); if(!payer && mode(c)!=='paid') return 0;
+  if(!payer) splitSibs(c).forEach(function(x){ if(x.status!=='pending') sum+=(x.status==='delivered' ? totalOf(x,true) : 0)-totalOf(x,false)-topOf(x); });
+  return Math.max(0, Math.round(sum*100)/100); }
+function dDue(c){ return settled(c) ? topDue(c) : dAmount(c); }
+function payChips(L){ return L.map(function(k){ return '<button type="button" class="chip" data-pay="'+k+'" aria-pressed="false">'+PAY[k]+'</button>'; }).join(''); }
+function topHtml(c){ var due=dDue(c), a=c.officePaid && c.officePaid.a || 0, all=splitSibs(c).reduce(function(t,x){ return t+totalOf(x,false); }, totalOf(c,false));
+  return '<div id="topBox" class="field"'+(due?'':' hidden')+'><div class="sum"><span>לגבות על התוספת</span><span class="big num" id="dAmt">'+money(due)+'</span></div>'+
+    '<div class="note">סופק יותר ממה ששולם. גובים רק את ההפרש.'+(a>all+0.009 ? ' במשרד נרשמו '+money(a)+', יותר מסכום ההזמנה. אם זה כבר כולל את התוספת, בחר ״'+PAY.prepaid+'״.' : '')+'</div>'+
+    '<div class="field"><span class="lbl">איך שולמה התוספת?</span><div class="chips" role="group" aria-label="אמצעי תשלום">'+payChips(['cash','cheque','office','bank','later','prepaid','unpaid'])+'</div></div>'+
+    payBoxes(c)+(collects(c)?'':'<div class="chips"><button type="button" class="chip" data-wantpc="1" aria-pressed="'+!!draft.wantPc+'">🧾 הלקוח מבקש קבלה / אישור תשלום</button></div>')+'</div>'; }
+/* what the customer handed over: cash, a cheque, or a bank transfer's photo */
+function payBoxes(c){ return ''+
+        /* FEEDBACK #22: what the customer really handed over — the price is not changed, only the money is recorded */
+        '<div id="cashBox" hidden class="field"><label for="cashAmt" class="lbl">כמה התקבל בפועל</label><input class="inp num" id="cashAmt" inputmode="decimal" value="'+dDue(c)+'">'+
+        '<p class="hint">שילם פחות — נשאר חוב. שילם יותר (למשל חוב ישן) — עודף, הפקידה משייכת. המחיר עצמו לא משתנה.</p></div>'+
+        '<div id="chq" hidden class="field"><label for="chqAmt" class="lbl">סכום הצ׳ק</label><input class="inp num" id="chqAmt" inputmode="decimal" value="'+dDue(c)+'">'+
+        '<div class="grid2"><div class="field"><label for="chqNo" class="lbl">מספר צ׳ק (לא חובה)</label><input class="inp num" id="chqNo" inputmode="numeric" autocomplete="off"></div>'+
+        '<div class="field"><label for="chqDue" class="lbl">לפירעון (לא חובה)</label><input class="inp num" id="chqDue" type="date"></div></div>'+
+        '<span class="lbl">צילום הצ׳ק (לא חובה)</span>'+photoPick('cheque','צלם צ׳ק')+
+        '<p class="hint">צילום עוזר לפקידה ומגן כשצ׳ק חוזר, אבל אפשר לאשר גם בלעדיו.</p></div>'+
+        /* נדיר 19/11: a bank transfer — a photo of its confirmation, kept on the phone like a cheque's (FEEDBACK #42: "צ'קים לא") */
+        '<div id="bankBox" hidden class="field"><span class="lbl">📎 צילום אישור ההעברה (לא חובה)</span>'+photoPick('bankph','צלם אישור')+'</div>'; }
 function payForText(p){ return p ? [(p.for||[]).join(', '), p.forText||''].filter(Boolean).join(' — ') : ''; }
 function discText(d){ return 'הנחה של '+money(Math.round((d.list-d.price)*100)/100)+': '+money(d.list)+' ← '+money(d.price)+' · '+d.reason; }
 function dItemsHtml(c){
@@ -3249,11 +3381,11 @@ function restoreDeliver(c){ var f=c.status==='pending' && c.form0, v=f && f.v ||
   var h=document.querySelector('.sheet h2'); if(h) h.insertAdjacentHTML('afterend','<div class="okbox" id="reopenNote">↺ נפתח מחדש — כל מה שמילאת נשאר. משנים רק את מה שצריך.</div>'); }
 function refreshAmt(){
   var c=draft && draft.stop && byId(draft.stop); if(!c) return;
-  var a=document.getElementById('dAmt'), da=dAmount(c), db=dBase(c);
+  var a=document.getElementById('dAmt'), da=dDue(c), db=settled(c) ? da : dBase(c), tb=document.getElementById('topBox'); if(tb) tb.hidden=!da;   /* paid already: shown only while there is an addition to collect (#770) */
   if(a) a.innerHTML=money(da)+(da<db?' <small style="font-family:var(--body);font-size:14px;text-decoration:line-through">'+money(db)+'</small>':'');
   var dl=document.getElementById('discList'); if(dl) dl.textContent=money(db);
-  var ca=document.getElementById('chqAmt'); if(ca) ca.value=dAmount(c);
-  var ka=document.getElementById('cashAmt'); if(ka && !ka.dataset.touched) ka.value=dAmount(c);
+  var ca=document.getElementById('chqAmt'); if(ca) ca.value=da;
+  var ka=document.getElementById('cashAmt'); if(ka && !ka.dataset.touched) ka.value=da;
 }
 function openSheet(kind,preset){
   var c=(preset && byId(preset)) || cur(), html='';
@@ -3415,7 +3547,7 @@ function openSheet(kind,preset){
   }
   if(kind==='deliver'){
     var md=mode(c), codes=codesOf(c), payer=splitPayer(c);
-    draft={stop:c.id, q:{}, e:{}, loan:{1:0,2:0}, extra:[], price:{}, method:null, cheque:null, stand:null, paidBy:payer?payer.id:null, extraAmt:payer?0:splitRest(c), pf:[], disc:null, wantDn:false, wantPc:false};
+    draft={stop:c.id, q:{}, e:{}, loan:{1:0,2:0}, extra:[], price:{}, method:null, cheque:null, stand:null, paidBy:payer?payer.id:null, extraAmt:payer?0:splitRest(c), pf:[], disc:null, wantDn:false, wantPc:false, asked:collects(c) && !payer && !noCharge(c)};
     codes.forEach(function(code){ draft.q[code]=ordered(c,code); });
     draft.e[1]=draft.q['1']; draft.e[2]=draft.q['2'];
     var f0=c.status==='pending' && c.form0;   /* reopened (↺): as he left it */
@@ -3439,22 +3571,14 @@ function openSheet(kind,preset){
           '<div class="field"><label for="discWhy" class="lbl">סיבת ההנחה — חובה</label><input class="inp" id="discWhy" autocomplete="off" placeholder="למשל: אישר גדי בטלפון · פיצוי על איחור"></div>'+
           '<p class="hint">לפי המחירון: <b id="discList" class="num">'+money(dBase(c))+'</b>. ההנחה מסומנת לפקידה בדוח ובדף המשרד.</p></details>'+
         '<div class="field"><span class="lbl">איך שולם?</span><div class="chips" role="group" aria-label="אמצעי תשלום">'+
-        payOpts.map(function(k){ return '<button type="button" class="chip" data-pay="'+k+'" aria-pressed="false">'+PAY[k]+'</button>'; }).join('')+'</div></div>'+
+        payChips(payOpts)+'</div></div>'+
         /* office feedback מ2: what the money was for — a complete cylinder, someone else's cylinder, an old debt */
         '<div class="field"><span class="lbl">על מה שולם (לא חובה)</span><div class="chips" role="group" aria-label="על מה שולם">'+
         PAY_FOR.map(function(k){ return '<button type="button" class="chip" data-pfor="'+k+'" aria-pressed="'+(draft.pf.indexOf(k)>=0)+'">'+k+'</button>'; }).join('')+'</div>'+
         '<input class="inp" id="payFor" autocomplete="off" placeholder="פירוט — למשל: חוב מאוגוסט ₪200 (חובה ב״אחר״)"></div>'+
-        /* FEEDBACK #22: what the customer really handed over — the price is not changed, only the money is recorded */
-        '<div id="cashBox" hidden class="field"><label for="cashAmt" class="lbl">כמה התקבל בפועל</label><input class="inp num" id="cashAmt" inputmode="decimal" value="'+dAmount(c)+'">'+
-        '<p class="hint">שילם פחות — נשאר חוב. שילם יותר (למשל חוב ישן) — עודף, הפקידה משייכת. המחיר עצמו לא משתנה.</p></div>'+
-        '<div id="chq" hidden class="field"><label for="chqAmt" class="lbl">סכום הצ׳ק</label><input class="inp num" id="chqAmt" inputmode="decimal" value="'+dAmount(c)+'">'+
-        '<div class="grid2"><div class="field"><label for="chqNo" class="lbl">מספר צ׳ק (לא חובה)</label><input class="inp num" id="chqNo" inputmode="numeric" autocomplete="off"></div>'+
-        '<div class="field"><label for="chqDue" class="lbl">לפירעון (לא חובה)</label><input class="inp num" id="chqDue" type="date"></div></div>'+
-        '<span class="lbl">צילום הצ׳ק (לא חובה)</span>'+photoPick('cheque','צלם צ׳ק')+
-        '<p class="hint">צילום עוזר לפקידה ומגן כשצ׳ק חוזר, אבל אפשר לאשר גם בלעדיו.</p></div>'+
-        /* נדיר 19/11: a bank transfer — a photo of its confirmation, kept on the phone like a cheque's (FEEDBACK #42: "צ'קים לא") */
-        '<div id="bankBox" hidden class="field"><span class="lbl">📎 צילום אישור ההעברה (לא חובה)</span>'+photoPick('bankph','צלם אישור')+'</div>'
+        payBoxes(c)
       : payer ? '' : '<div class="okbox">'+(noCharge(c)?'📋 ההזמנה הגיעה מבש״ן בלי מחיר (למשל מרכזייה) — לא גובים בשטח. המשרד מחייב.':md==='credit'?'לקוח אשראי — לא גובים בשטח.':md==='standing'?'הוראת קבע — לא גובים בשטח.':c.officePaid?'💳 שולם במשרד'+(c.officePaid.a?' '+money(c.officePaid.a):'')+' ('+esc(c.officePaid.by||'')+') — לא גובים בשטח.':'שולם מראש — לא גובים בשטח.')+'</div>')+
+    (payer || md==='paid' ? topHtml(c) : '')+
     geoBlock(c)+
     '<div class="field"><label for="park">הערת חנייה (לא חובה)</label><textarea class="inp" id="park" placeholder="למשל: לחנות ברחוב המקביל, הבלונים מאחורי הבית">'+esc(parkOf(c))+'</textarea></div>'+
     '<div class="field"><span class="lbl">תמונת עמדת הבלונים (לא חובה)</span>'+photoPick('stand','צלם עמדה')+'</div>'+
@@ -3600,7 +3724,7 @@ document.addEventListener('click', function(e){ var t=e.target.closest && e.targ
 function closeSheet(){ var placed=draft && draft.geoSaved; sheetDirty=false; var dqo=document.getElementById('dqT'); if(dqo) dqo.remove();
   if(histSheet){ histSheet=false; if(!histDrop('sheet')){ histPend=true; setTimeout(function(){ if(!histPend) return; histPend=false; histBack(1); }, 0); } }   /* the sheet's step goes with it — a moment later, so a sheet opened right after reuses it */   /* #118: a place marked in a sheet closed with "ביטול" — the card's Waze link is redrawn */
   sheetKind=''; sheetPreset=''; sheetStop=''; metricsCur=null; clearResume(); document.getElementById('sheetRoot').innerHTML=''; draft=null; officeIn=null; if(typeof bot!=='undefined') bot.ackId=null;
-  if(placed) render(); }
+  if(placed) render(); else if(drawWait) setTimeout(drawIt,0); }   /* what came while it was open */
 function showErr(id,msg){ var e=document.getElementById(id); e.hidden=false; e.textContent=msg; if(metricsCur) metricsCur.errs++; }
 /* UX stage 0, REVIEW.md §8: a sheet that was open when the phone rang, Waze took over or the browser was closed comes
    back as it was. What is kept (localStorage, at most 40 KB, 12 hours, same app version only): WHICH sheet, for WHICH stop,
@@ -3608,7 +3732,7 @@ function showErr(id,msg){ var e=document.getElementById(id); e.hidden=false; e.t
    and amounts are today's), and only the driver's own input is laid back on top. Photos are not kept — taken again.
    A stop that was closed or changed meanwhile (the office cancelled, another phone, a re-order) is NOT restored, and the
    confirm functions check again before writing — so an interrupted sheet can never write onto a non-pending stop. */
-var APP_VER='3.54', RESUME_LS='gazgal-ui-resume', RESUME_KINDS=['deliver','fail','hot','task','mktask','count','facility','safety','split','fuel','fault','pastecounts','close','order'];
+var APP_VER='3.56', RESUME_LS='gazgal-ui-resume', RESUME_KINDS=['deliver','fail','hot','task','mktask','count','facility','safety','split','fuel','fault','pastecounts','close','order'];
 var STOP_KINDS=['deliver','fail','safety','split'];   /* these write to one stop — restored only while it is still pending */
 var sheetKind='', sheetPreset='', sheetStop='', resumeT=null, sheetDirty=false;
 /* #220 (problems 5, 6): a sheet with something typed in it asks before it is thrown — a tap outside or Android's back; "ביטול"
@@ -3630,6 +3754,7 @@ function histBack(n){ if(histSkip){ histOwe+=n; return; } histSkip=true; clearTi
 function histCame(){ clearTimeout(histT); histSkip=false; if(histOwe){ var n=histOwe; histOwe=0; histBack(n); return; } var L=histWant; histWant=[]; L.forEach(pushHist); }
 window.addEventListener('popstate', function(){
   if(histSkip){ histCame(); return; }
+  if(camBack){ camBack(); return; }   /* 📷 back closes the camera, and nothing under it */
   var dq=document.getElementById('dqT'); if(dq){ dq.remove(); pushHist('sheet'); histSheet=true; return; }   /* back on the question = stay */
   if(sheetKind || document.querySelector('#sheetRoot .scrim')){ histSheet=false;
     if(sheetDirty){ askDiscard(function(){ closeSheet(); }, function(){ pushHist('sheet'); histSheet=true; }); } else closeSheet(); return; }
@@ -3756,10 +3881,11 @@ function saveCount(){
    Same order and customer number, a stop per point. The money is taken once, at whichever point is delivered first;
    the report shows one row for the order with "סופק ב־2 נקודות". */
 function splitSibs(s){ var root=s.splitOf||s.id; return state.stops.filter(function(x){ return x!==s && (x.id===root || x.splitOf===root); }); }
-function splitPayer(s){ return splitSibs(s).filter(function(x){ return x.status==='delivered' && x.result && x.result.coversSplit; })[0] || null; }
+/* only a real payment (or a debt written down) covers the other points: empties collected with nothing paid used to close the whole order as paid (#771) */
+function splitPayer(s){ return splitSibs(s).filter(function(x){ return x.status==='delivered' && x.result && x.result.coversSplit && x.result.payment && x.result.payment.method!=='none'; })[0] || null; }
 function splitRest(s){ /* what the other points still add to the bill, when this point takes the payment */
   if(!collects(s)) return 0;
-  return splitSibs(s).reduce(function(t,x){ return t + (x.status==='pending' ? totalOf(x,false) : x.status==='delivered' && x.result.paidWith===s.id ? totalOf(x,true) : 0); }, 0); }
+  return splitSibs(s).reduce(function(t,x){ return t + (x.status==='pending' ? totalOf(x,false) : x.status==='delivered' && x.result.paidWith===s.id ? totalOf(x,true)-topOf(x) : 0); }, 0); }
 function gasQty(s){ return s.items.reduce(function(t,i){ return t+(isDep(i)?0:(i.qty||0)); },0); }
 function splitBtn(s){
   if(s.status!=='pending') return '';
@@ -3771,10 +3897,10 @@ function splitBtn(s){
 }
 function splitSheet(s){
   var P=ptsOf(s.cust).filter(function(p){ return p.name; }).map(function(p){ return p.name; });
-  var n1=P[0]||'בית', n2=P[1]||(P[0]==='משק'?'בית':'משק'), gas=s.items.filter(function(i){ return !isDep(i) && i.qty; });
+  var n1=P[0]||'בית', n2=P[1]||(P[0]==='משק'?'בית':'משק'), gas=s.items.filter(function(i,ix,a){ return !isDep(i) && ordered(s,i.code) && !a.slice(0,ix).some(function(x){ return x.code===i.code; }); });   /* a kind once, also when it stands in two lines */
   draft={split:s.id, mv:{}};
   gas.forEach(function(i,ix){ draft.mv[i.code]=0; });
-  var big=gas.slice().sort(function(a,b){ return b.qty-a.qty; })[0]; draft.mv[big.code]=Math.max(1,Math.floor(big.qty/2));
+  var big=gas.slice().sort(function(a,b){ return ordered(s,b.code)-ordered(s,a.code); })[0]; draft.mv[big.code]=Math.max(1,Math.floor(ordered(s,big.code)/2));
   var names=function(id,cur){ var opts=P.concat(['בית','משק','עסק']).filter(function(x,i,a){ return a.indexOf(x)===i; });
     return '<div class="chips">'+opts.map(function(x){ return '<button type="button" class="chip" data-spname="'+id+'|'+esc(x)+'">'+esc(x)+'</button>'; }).join('')+'</div>'; };
   return '<h2>✂️ פיצול — '+esc(s.name)+'</h2>'+
@@ -3782,7 +3908,7 @@ function splitSheet(s){
     '<div class="field"><label for="spN1">הנקודה הזאת</label><input class="inp" id="spN1" autocomplete="off" value="'+esc(n1)+'">'+names('spN1')+'</div>'+
     '<div class="field"><label for="spN2">הנקודה השנייה</label><input class="inp" id="spN2" autocomplete="off" value="'+esc(n2)+'">'+names('spN2')+'</div>'+
     '<div class="field"><span class="lbl">כמה עובר לנקודה השנייה</span><div class="steps">'+
-      gas.map(function(i){ return stepper('sp-'+i.code, draft.mv[i.code], esc(itemLabel(i)), 'בהזמנה: '+i.qty); }).join('')+'</div></div>'+
+      gas.map(function(i){ return stepper('sp-'+i.code, draft.mv[i.code], esc(itemLabel(i)), 'בהזמנה: '+ordered(s,i.code)); }).join('')+'</div></div>'+
     '<p class="err" id="spErr" hidden></p>'+
     '<button class="btn btn-accent" type="button" data-splitgo="1">פצל</button><button class="btn btn-ghost btn-sm" type="button" data-close>ביטול</button>';
 }
@@ -3795,8 +3921,8 @@ function applySplit(){
   if(n1===n2){ showErr('spErr','שתי הנקודות באותו שם — שנה אחת מהן.'); return; }
   if(!moved){ showErr('spErr','לא הועבר אף מיכל לנקודה השנייה.'); return; }
   if(moved>=gasQty(s)){ showErr('spErr','כל המיכלים עברו לנקודה השנייה — השאר לפחות אחד כאן.'); return; }
-  var g0=gross(s.items,false), part=[];
-  s.items.forEach(function(i){ var m=draft.mv[i.code]||0; if(m){ part.push({code:i.code, desc:i.desc, price:i.price, qty:m}); i.qty-=m; } });
+  var g0=gross(s.items,false), part=[], left=Object.assign({}, draft.mv);
+  s.items.forEach(function(i){ var m=Math.min(i.qty||0, left[i.code]||0); if(m){ left[i.code]-=m; part.push({code:i.code, desc:i.desc, price:i.price, qty:m}); i.qty-=m; } });
   s.items=s.items.filter(function(i){ return i.qty>0; });
   var n=JSON.parse(JSON.stringify(s)); n.id=s.id+'-2'; n.orderNo=s.orderNo||(s.hot?'':s.id); n.splitOf=s.id; n.items=part; n.point=n2; n.status='pending'; n.result=null;
   delete n.pt; delete n.geoHow; delete n.gs; delete n.gid; delete n.ak;
@@ -3811,12 +3937,12 @@ function applySplit(){
   after('✂️ פוצל: '+n1+' · '+n2+(byMap?' — ממקם את '+n2+' לפי המפה…':' — '+n2+' מיד אחרי '+n1+', אפשר להזיז'));
   if(byMap) spotFor(n).then(function(sp){
     if(sp.none || n.status!=='pending' || state.stops.indexOf(n)<0) return;
-    var m=putAt(n,sp); save(); if(!document.querySelector('.scrim')) render(); toast(n2+': '+m);
+    var m=putAt(n,sp); save(); redraw(); toast(n2+': '+m);
   }).catch(function(){});
 }
 function unsplit(id){
   var s=byId(id), root=byId(s.splitOf||s.id), kids=state.stops.filter(function(x){ return x.splitOf===root.id; });
-  kids.forEach(function(k){ k.items.forEach(function(i){ var ex=root.items.filter(function(x){ return x.code===i.code; })[0];
+  kids.forEach(function(k){ k.items.forEach(function(i){ var ex=root.items.filter(function(x){ return x.code===i.code && x.price===i.price; })[0];
       if(ex) ex.qty+=i.qty; else root.items.push({code:i.code, desc:i.desc, price:i.price, qty:i.qty}); });
     root.discGross=Math.round(((root.discGross||0)+(k.discGross||0))*100)/100;
     state.stops.splice(state.stops.indexOf(k),1); });
@@ -3826,12 +3952,12 @@ function unsplit(id){
 function mergedStop(s){
   var parts=[s].concat(state.stops.filter(function(x){ return x.splitOf===s.id; })); if(parts.length<2) return s;
   var dl=parts.filter(function(p){ return p.status==='delivered'; }), items=[];
-  parts.forEach(function(p){ p.items.forEach(function(i){ var ex=items.filter(function(x){ return x.code===i.code; })[0];
+  parts.forEach(function(p){ p.items.forEach(function(i){ var ex=items.filter(function(x){ return x.code===i.code && x.price===i.price; })[0];
     if(!ex){ ex={code:i.code, desc:i.desc, price:i.price, qty:0, actual:0}; items.push(ex); }
     ex.qty+=i.qty||0; ex.actual+=p.status==='delivered'?(i.actual||0):0; }); });
   var res=null;
-  if(dl.length){ var payer=dl.filter(function(p){ return !p.result.paidWith; })[0]||dl[0];
-    res={payment:payer.result.payment, empties:{1:0,2:0}, loan:{1:0,2:0}};
+  if(dl.length){ var paid=function(p){ return !!p.result.payment && p.result.payment.method!=='none'; }, payer=dl.filter(function(p){ return !p.result.paidWith && paid(p); })[0]||dl.filter(function(p){ return !p.result.paidWith; })[0]||dl[0];   /* the point where it was paid, not one where only empties were collected (#771) */
+    res={payment:payer.result.payment, tops:dl.filter(function(p){ return p!==payer && topOf(p); }).map(function(p){ return p.result.payment; }), empties:{1:0,2:0}, loan:{1:0,2:0}};
     dl.forEach(function(p){ [1,2].forEach(function(k){ res.empties[k]+=p.result.empties[k]||0; res.loan[k]+=(p.result.loan||{})[k]||0; }); }); }
   else { var fp=parts.filter(function(p){ return p.status==='failed'; })[0]; res=fp?fp.result:null; }
   var st=dl.length ? 'delivered' : parts.some(function(p){ return p.status==='pending'; }) ? 'pending' : 'failed';
@@ -3846,7 +3972,7 @@ function confirmDeliver(){
   var back=(draft.e[1]||0)+(draft.e[2]||0)+(draft.loan[1]||0)+(draft.loan[2]||0), pickOnly=!total && back>0;
   if(!total && !back){ showErr('dErr','לא סומנה כמות. רק אספת ריקים? סמן אותם ב״ריקים שנאספו״ או ב״החזיר מיכלים מושאלים״. לא היה כלום — ״לא סופק״.'); return; }
   var free=noCharge(c);   /* an order without a price: its own items at 0 are right, not missing */
-  var noPrice=dItems(c).filter(function(i){ return i.actual && !i.price && !(free && c.items.some(function(x){ return x.code===i.code; })); })[0];
+  var noPrice=dItems(c).filter(function(i){ return i.actual && !i.price && !c.items.some(function(x){ return x.code===i.code && (free || x.price); }); })[0];   /* a line at 0 beside a line with a price, as the journal wrote them, is not missing one */
   if(noPrice){ showErr('dErr','חסר מחיר ל'+ITEM_NAME[noPrice.code]+'.'); return; }
   if(free && dAmount(c)>0){ showErr('dErr','ההזמנה בלי מחיר — אין כאן גבייה. מה שנוסף בשטח: לכתוב בהערה למשרד ולהוריד ל־0.'); return; }
   /* office feedback מ4: a discount needs a lower price and its reason */
@@ -3863,13 +3989,16 @@ function confirmDeliver(){
   if(draft.pf.indexOf('אחר')>=0 && !pfT){ showErr('dErr','סימנת ״על מה שולם — אחר״: כתוב פירוט.'); return; }
   Object.keys(draft.price).forEach(function(k){ if(draft.price[k]>0) prices[k]=draft.price[k]; });
   try{ localStorage.setItem('gazgal-prices', JSON.stringify(prices)); }catch(e){}
-  var items=dItems(c), amount=dAmount(c), pay={method:'none', amount:0};
+  var items=dItems(c), due=settled(c) ? topDue(c) : 0, amount=dDue(c), pay={method:'none', amount:0};
   /* נדיר 19/11: "פתיחה מחדש מחזירה את ההזמנה לברירת המחדל ומוחקת את כל מה שעשיתי" — the sheet as he filled it in, so a reopened
      order opens with all of it and only the one thing is changed */
   var ivq0=document.getElementById('invReq');
   c.form0={q:JSON.parse(JSON.stringify(draft.q)), e:{1:draft.e[1]||0, 2:draft.e[2]||0}, loan:{1:draft.loan[1]||0, 2:draft.loan[2]||0}, extra:draft.extra.slice(), price:JSON.parse(JSON.stringify(draft.price)),
     method:draft.method, pf:draft.pf.slice(), notHome:!!draft.notHome, wantDn:!!draft.wantDn, wantPc:!!draft.wantPc, inv:!!(ivq0 && ivq0.checked),
     v:{offNote:gv('offNote'), invTo:gv('invTo'), discPrice:dRaw, discWhy:dWhy, payFor:pfT, cashAmt:draft.method==='cash'?gv('cashAmt'):'', cashTyped:!!((document.getElementById('cashAmt')||{}).dataset||{}).touched, chqAmt:draft.method==='cheque'?gv('chqAmt'):'', chqNo:gv('chqNo'), chqDue:gv('chqDue')}};
+  /* the office wrote "paid" while this window was open, and he had already marked money in his hand: it is not dropped in silence */
+  if(draft.asked && settled(c) && !due && (draft.method==='cash' || draft.method==='cheque') && !draft.paidSaid){ draft.paidSaid=true;
+    showErr('dErr','בזמן שהחלון היה פתוח המשרד רשם שההזמנה שולמה, ולכן התשלום שסימנת לא ייכנס לקופה. לקחת כסף מהלקוח? החזר לו, או כתוב בהערה למשרד כמה לקחת. אחר כך לחץ שוב על ״אישור אספקה״.'); return; }
   c.officeNote=(document.getElementById('offNote').value||'').trim();
   var ivq=document.getElementById('invReq');
   if(ivq && ivq.checked){ var ivt=(document.getElementById('invTo').value||'').trim(); c.invReq={to:ivt}; c.officeNote='🧾 מבקש חשבונית'+(ivt?' → '+ivt:'')+(c.officeNote?' · '+c.officeNote:''); }
@@ -3877,8 +4006,8 @@ function confirmDeliver(){
   if(free) c.officeNote='📋 הזמנה בלי מחיר מבש״ן — לא נגבה בשטח'+(c.officeNote?' · '+c.officeNote:'');
   if(draft.notHome && collects(c) && !free && !draft.paidBy && ['prepaid','office','bank','later'].indexOf(draft.method)<0){
     showErr('dErr','הלקוח לא בבית ולא שילם — לא מספקים. סמן ״לא סופק״ ← ״'+NOT_HOME_NOPAY+'״.'); return; }
-  if(collects(c) && !free && !draft.paidBy && !(pickOnly && !draft.method)){
-    if(!draft.method){ showErr('dErr','בחר איך שולם.'); return; }
+  if(due || collects(c) && !free && !draft.paidBy && !(pickOnly && !draft.method)){
+    if(!draft.method){ showErr('dErr',due ? 'סופק יותר ממה ששולם. בחר איך שולמה התוספת ('+money(due)+').' : 'בחר איך שולם.'); return; }
     if(draft.method==='cheque'){
       var camt=parseFloat(String(document.getElementById('chqAmt').value||'').replace(',','.'))||0;
       if(camt<=0){ showErr('dErr','כתוב את סכום הצ׳ק.'); return; }
@@ -3891,7 +4020,8 @@ function confirmDeliver(){
       pay={method:'cash', amount:Math.round(kamt*100)/100, owed:amount};
     } else pay={method:draft.method, amount:amount};
     if(pay.method==='bank' && draft.bankph){ photos['bk-'+c.id]=draft.bankph; savePhotos(); pay.proof=true; } else if(pay.method==='bank' && photos['bk-'+c.id]) pay.proof=true;
-    if(pay.method!=='unpaid' && (draft.pf.length || pfT)){ pay.for=draft.pf.slice(); if(pfT) pay.forText=pfT; }
+    if(due){ pay.top=true; pay.owed=due; pay.forText=TOP_FOR; }
+    else if(pay.method!=='unpaid' && (draft.pf.length || pfT)){ pay.for=draft.pf.slice(); if(pfT) pay.forText=pfT; }
   }
   if(pickOnly && pay.method==='none') pay.pickup=true;
   if(pickOnly) c.officeNote='לא סופק גז — רק נאספו ריקים'+(c.officeNote?' · '+c.officeNote:'');
@@ -3900,7 +4030,7 @@ function confirmDeliver(){
   if(disc) c.result.disc=disc;
   if(draft.loan[1] || draft.loan[2]) c.result.loan={1:draft.loan[1], 2:draft.loan[2]};
   if(draft.paidBy) c.result.paidWith=draft.paidBy;
-  else if(splitSibs(c).length && collects(c)) c.result.coversSplit=true;   /* the whole split order was paid here */
+  else if(splitSibs(c).length && collects(c) && pay.method!=='none') c.result.coversSplit=true;   /* the whole split order was paid here */
   var park=(document.getElementById('park').value||'').trim();
   state.memory[c.cust]=state.memory[c.cust]||{};
   /* the place itself was saved when it was marked (savePlace, #118) */
@@ -3913,7 +4043,7 @@ function confirmDeliver(){
   var wantDn=draft.wantDn, askedPc=draft.wantPc, wantPc=askedPc && (pay.method==='cash' || pay.method==='cheque');
   if(wantDn && wantPc) c.wantPc=true;   /* both asked: the delivery note first, and on it the payment confirmation is the next step (Jarvis, #17) */
   metricsDone(c.id);   /* the stop is written — the measurement is real */
-  after('✓ '+c.name+(pay.method!=='none' ? ' · '+PAY[pay.method]+(pay.method==='prepaid'?'':' '+money(pay.amount)) : '')+(disc?' · עם הנחה':''));
+  after('✓ '+c.name+(pay.method!=='none' ? ' · '+(pay.top?'תוספת: ':'')+PAY[pay.method]+(pay.method==='prepaid'?'':' '+money(pay.amount)) : '')+(disc?' · עם הנחה':''));
   /* FEEDBACK #123: this line stood after "return true" since 17/10 (stage 0) — the delivery note never opened */
   if(wantDn) openSheet('dn', c.id); else if(wantPc) openSheet('paycf', c.id);
   else if(askedPc) toast('אישור תשלום — רק למזומן או לצ׳ק שהתקבל בשטח');
@@ -4001,7 +4131,7 @@ function addStop(s, pos, what){
   arr.push(s);
   if(pos==='map' && state.phase==='route'){
     after('נוספה: '+what+' · ממקם במפה…');
-    spotFor(s).then(function(sp){ if(s.status!=='pending' || state.stops.indexOf(s)<0) return; var m=putAt(s,sp); save(); if(!document.querySelector('.scrim')) render(); toast(what+': '+m); })
+    spotFor(s).then(function(sp){ if(s.status!=='pending' || state.stops.indexOf(s)<0) return; var m=putAt(s,sp); save(); redraw(); toast(what+': '+m); })
       .catch(function(){ toast(what+': אין גישה למפה — בסוף הסבב'); });
     return; }
   after('נוספה: '+what+' · '+(state.phase==='route'?'בסוף הסבב':'תסודר עם כל השאר'));
@@ -4152,10 +4282,11 @@ function dnMoney(c){
 }
 function dnPayText(c){
   var r=c.result||{}, p=r.payment||{method:'none'}, md=mode(c);
-  if(r.paidWith){ var pw=byId(r.paidWith); return 'שולם בנקודה '+((pw&&pw.point)||'הראשונה'); }
-  var s = p.method==='none' ? (md==='credit'?'לקוח אשראי — חיוב דרך המשרד':md==='standing'?'הוראת קבע':'שולם מראש') :
+  var pw=r.paidWith && byId(r.paidWith), was=r.paidWith ? 'שולם בנקודה '+((pw&&pw.point)||'הראשונה') : ''; if(was && !p.top) return was;
+  var s = p.pickup ? 'ללא תשלום' : p.method==='none' ? (md==='credit'?'לקוח אשראי — חיוב דרך המשרד':md==='standing'?'הוראת קבע':'שולם מראש') :
     p.method==='prepaid' ? 'שולם מראש' : p.method==='later' ? 'לתשלום במשרד' : p.method==='bank' ? 'בהעברה בנקאית'+(p.amount?' — '+money(p.amount):'') : p.method==='unpaid' ? 'לא שולם' :
     'שולם '+PAY[p.method]+' '+money(p.amount)+(p.method==='cheque' && p.no?' (צ׳ק מס׳ '+p.no+')':'');
+  if(p.top) return (was||'שולם מראש')+' · תוספת של '+money(p.owed)+': '+s;
   return s+(r.coversSplit?' — כולל הנקודה השנייה של ההזמנה':'');
 }
 function dnLines(c){
@@ -4309,7 +4440,7 @@ function handSync(jt){
     if(!r || r.handState===x.status) return; r.handState=x.status; r.handNote=x.result||''; changed=true;
     if(x.status==='failed') msgs.push('⚠ '+s.name+' — '+(r.handedTo||'הנהג')+' לא סיפק: '+(x.result||''));
     if(x.status==='cancelled') msgs.push('✕ '+s.name+' — '+(x.result||'ההעברה בוטלה')); });
-  if(changed){ save(); if(!document.querySelector('.scrim')) render(); }
+  if(changed){ save(); redraw(); }
   if(msgs.length){ toast(msgs.join(' · ')); try{ navigator.vibrate && navigator.vibrate([180,80,180]); }catch(e){} }
 }
 function taskBtn(s){
@@ -4411,11 +4542,10 @@ async function rerouteAfter(s){
     var located=[], missing=[];
     for(var i=0;i<rest.length;i++){ var x=rest[i], px=await placeOf(x); if(px) located.push({s:x, p:px}); else missing.push(x); }
     var order=(await orderStops(L, located)).path.map(function(x){ return x.s; }).concat(missing);
-    /* the route may have changed while the map worked: what is now up to s stays, then the new order, then anything new */
-    var now=routePending(), k=now.indexOf(s); if(k<0) return;
-    var tail=order.filter(function(x){ return now.indexOf(x)>k; }), extra=now.slice(k+1).filter(function(x){ return tail.indexOf(x)<0; });
-    state.stops=done().concat(now.slice(0,k+1), tail, extra, others()); save(); if(!document.querySelector('.scrim')) render();
-    toast('השאר סודר מחדש לפי המפה, מ'+s.name);
+    /* the route may have changed while the map worked: what is now up to s stays, the rest by layRoute() */
+    if(routePending().indexOf(s)<0) return;
+    var laid=layRoute(s, rest, order); save(); redraw();
+    toast(laid ? 'השאר סודר מחדש לפי המפה, מ'+s.name : MOVED_SINCE);
   }catch(e){ toast('אין גישה למפה — רק '+s.name+' זז'); }
 }
 
@@ -4673,7 +4803,7 @@ document.addEventListener('click',function(ev){
       acceptGeo(pos, acc); })
     .catch(function(e){ gm.textContent = e && e.message==='denied' ? 'אין הרשאת מיקום. בהגדרות הטלפון: מיקום דולק, והדפדפן מורשה להשתמש בו.' : 'לא התקבל GPS תוך 25 שניות. צא מהרכב, מתחת לשמיים פתוחים, ולחץ שוב.'; gm.style.color='var(--bad)'; });
     return; }
-  if(t.id==='backupNow'){ toast('מעלה…'); syncPlaces().then(syncStands).then(function(){ try{ flushDns(); }catch(e){} setTimeout(function(){ render(); }, 2500); }); return; }
+  if(t.id==='backupNow'){ toast('מעלה…'); syncPlaces().then(syncStands).then(function(){ try{ flushDns(); }catch(e){} setTimeout(redraw, 2500); }); return; }
   if(t.id==='mapPark'){ var mc=draft && byId(draft.stop); if(mc) mapPick(mc); return; }
   if(ds.geoforce){ var cand=draft && draft.geoCand; if(cand){ acceptGeo(cand.pos, cand.acc); delete draft.geoCand; } return; }
   if(t.id==='goRoute'){ startRoute(false); return; }
@@ -4801,11 +4931,11 @@ if(/[?&]share=1/.test(location.search)){
     return Promise.all([r[0]?r[0].blob():null, r[1]?r[1].text():'']).then(function(v){ c.delete('shared-image'); c.delete('shared-text');
       if(!v[0] && !v[1]) return; officeIn={blob:v[0], text:v[1]||''}; openSheet('office'); }); }); }).catch(function(){});
 }
-loadPhotos().then(function(){ if(!document.querySelector('.loading') && !document.querySelector('.scrim')) render(); });
+loadPhotos().then(function(){ redraw(); });
 
 /* self-test: read a tiny built-in PDF so the driver sees at a glance that import will work here */
 window.addEventListener('load',function(){
-  if(!window.pdfjsLib || !window.pdfjsWorker){ pdfReady=false; if(state.phase==='morning') render(); return; }
+  if(!window.pdfjsLib || !window.pdfjsWorker){ pdfReady=false; if(state.phase==='morning') redraw(); return; }
   var src='%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n'+
     '3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 50]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>endobj\n'+
     '4 0 obj<</Length 35>>stream\nBT /F1 12 Tf 10 20 Td (GAZGAL) Tj ET\nendstream endobj\n'+
@@ -4815,7 +4945,7 @@ window.addEventListener('load',function(){
     .then(function(p){ return p.getPage(1); }).then(function(pg){ return pg.getTextContent(); })
     .then(function(tc){ pdfReady = tc.items.some(function(x){ return /GAZGAL/.test(x.str); }); })
     .catch(function(){ pdfReady=false; })
-    .then(function(){ if(state.phase==='morning' && !document.querySelector('.loading')) render(); });
+    .then(function(){ if(state.phase==='morning') redraw(); });
 });
 
 /* installed version: works offline after the first open.
@@ -4832,8 +4962,8 @@ function applyUpdate(force){
   if(!force && Date.now()-swLaunch>15000){ swShow(); return; } /* never reload under the driver's finger */
   swSwitching=true; w.postMessage('skipWaiting');
 }
-/* the button on the screen — never by redrawing over an open sheet or a field being typed in (it shows with the next draw) */
-function swShow(){ var e=document.activeElement; if(!document.querySelector('.scrim') && !document.querySelector('.loading') && !(e && /^(INPUT|TEXTAREA|SELECT)$/.test(e.tagName))) render(); }
+/* the button on the screen — never over an open sheet or a field being typed in */
+function swShow(){ redraw(); }
 function updTap(a){
   if(a==='later'){ swLater=true; render(); return; }
   if(a==='check'){ if(!swReg){ toast('אין כרגע חיבור לבדיקת עדכון'); return; }
