@@ -2,7 +2,7 @@
    The app shell is served from this version's cache (cache-first). A new version installs in the
    background and WAITS; the page activates it only when no round is open (applyUpdate in index.html).
    So a push to the site never swaps the app under a driver in the middle of a delivery day. */
-const CACHE = 'gazgal-driver-v3.62';
+const CACHE = 'gazgal-driver-v3.63';
 const SHELL = ['./index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './vendor/pdf.min.js', './vendor/pdf.worker.min.js', './vendor/html2canvas.min.js', './vendor/jspdf.umd.min.js'];
 /* the size of the big ones, written by dev/build.js from the files themselves */
 const SIZE = { './vendor/pdf.min.js': 320004, './vendor/pdf.worker.min.js': 1087212, './vendor/html2canvas.min.js': 198689, './vendor/jspdf.umd.min.js': 364463 };
