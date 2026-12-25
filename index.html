@@ -530,6 +530,7 @@ function collects(s){ var m=mode(s); return m==='collect' || m==='verify'; }
 function unpriced(s){ return s.kind!=='task' && (s.items||[]).length>0 && s.items.every(function(i){ return !(+i.price); }) && !s.discGross; }
 /* nothing to collect here: an order without a price, and no other point of a split order adds to the bill */
 function noCharge(s){ return collects(s) && unpriced(s) && !splitRest(s); }
+var IN_NOTE='מההערה';
 function contacts(s){
   var out=[], note=s.note||'', seen={};
   function add(label,num){ var k=num.replace(/\D/g,''); if(!k || seen[k]) return; seen[k]=1; out.push({label:label,num:num}); }
@@ -537,6 +538,7 @@ function contacts(s){
   var g=note.match(/([א-ת]+)\s*[:\-]\s*([א-ת]+)\s+(0[\d-]{8,11})/); if(g) add(g[1]+' — '+g[2]+' (מההערה)', g[3]);
   (s.phones||[]).forEach(function(p,i){ if(p) add('טלפון '+(i+1), p); });
   (s.phonesMore||[]).forEach(function(p){ add(p.label||'טלפון נוסף', p.num); });   /* 📥 every phone on the Bashan card (נדיר 09/12) */
+  phonesIn(note).forEach(function(p){ if(/^0(5\d|7\d|[23489])-/.test(p)) add(IN_NOTE, p); });   /* one that is written only in the remarks of the order: a button for it too, after those of the card */
   return out;
 }
 function intl(num){ var d=String(num).replace(/\D/g,''); return /^972/.test(d) ? d : '972'+d.replace(/^0/,''); }   /* a number already +972… stays one 972 (as the technician, #329) */
@@ -1892,7 +1894,8 @@ function matchStop(f){
 var officeIn=null;   /* {blob, text} of the message on the screen. A picture is only shown — nothing is read from it */
 async function runOffice(){
   var box=document.getElementById('offBox'), me=officeIn; if(!box || !me) return;
-  var H=offHead(me.text), msg=parseMsg(H?H.body:me.text), f={phones:msg.phones.slice(), card:H?H.card:((String(me.text||'').match(/(?:כרטיס|לקוח|צרכן)\D{0,3}(\d{3,6})/)||['',''])[1]), name:H?H.name:'', orderNo:H?H.orderNo:''};
+  var H=offHead(me.text), msg=parseMsg(H?H.body:me.text); msg.rem=me.rem||'';   /* what is written on the order in Bashan: shown and kept as it is, never read for quantities or payment ("2*12", "שולם") */
+  var f={phones:msg.phones.slice(), card:H?H.card:((String(me.text||'').match(/(?:כרטיס|לקוח|צרכן)\D{0,3}(\d{3,6})/)||['',''])[1]), name:H?H.name:'', orderNo:H?H.orderNo:''};
   if(f.card && bashanOn()){
     box.innerHTML='<div class="loading" style="padding:20px 0"><div class="spin"></div>מביא את פרטי הלקוח מבש״ן…</div>';
     var r=/^\d{1,5}$/.test(f.card) ? await bshGet('customer/'+(+f.card)) : {gone:true};
@@ -1908,6 +1911,7 @@ function officeResultHtml(){
   var f=draft.f, msg=draft.msg, mt=draft.match, s=mt&&mt.s;
   var what = msg.intent==='cancel' ? 'ביטול / דחייה' : msg.intent==='info' ? 'מידע על לקוח' : 'הזמנה'+(msg.q['1']?' · '+msg.q['1']+'×12':'')+(msg.q['2']?' · '+msg.q['2']+'×48':'')+(msg.amg?' · אמגזית '+msg.amg:'')+(msg.kit?' · קומפלט':'')+(msg.pay==='credit'?' · לקוח אשראי':msg.pay==='paid'?' · שולם':msg.pay==='collect'?' · לגבות':'')+(msg.urgent?' · דחוף':'');
   var out='<div class="mem"><b>המשרד כתב:</b><span>'+esc(msg.text||'—')+'</span><span class="tag t-info" style="justify-self:start">'+esc(what)+'</span></div>'+
+    (msg.rem?'<div class="mem"><b>📝 הערות ההזמנה</b><span>'+esc(msg.rem)+'</span></div>':'')+
     
     (f.v==='gone'?'<div class="note">⚠️ מספר לקוח '+esc(f.card)+' לא קיים בבש״ן — לברר עם המשרד.</div>':f.v==='off'?'<div class="note">📵 אין כרגע חיבור לבש״ן. אפשר לנסות שוב כשיש קליטה, או להשלים ידנית. <button class="linkish" type="button" id="offAgain">↻ נסה שוב</button></div>':'')+
     (f.card||f.name ? '<div class="mem"><b>'+(f.k?'✓ הלקוח, מבש״ן':'הלקוח')+'</b><span>'+esc([f.card?'כרטיס '+f.card:'', f.name, [f.street,f.house].filter(Boolean).join(' '), f.city].filter(Boolean).join(' · '))+'</span>'+(f.phones.length?'<span class="num">'+esc(f.phones.join(' · '))+'</span>':'')+'</div>' : '');
@@ -1940,7 +1944,7 @@ function officeResultHtml(){
 function fillHot(f,msg){
   var set=function(id,v){ var e=document.getElementById(id); if(e && v) e.value=v; };
   set('hName',f.name); set('hCust',f.card); set('hStreet',f.street); set('hHouse',f.house); set('hEnt',f.ent); set('hApt',f.apt); set('hCity',f.city);
-  set('hPhone',f.phones[0]); set('hPhone2',f.phones[1]); set('hOrder',f.orderNo); set('hNote','מהמשרד: '+(msg.text||''));
+  set('hPhone',f.phones[0]); set('hPhone2',f.phones[1]); set('hOrder',f.orderNo); set('hNote','מהמשרד: '+(msg.text||'')+(msg.rem?' · הערות ההזמנה: '+msg.rem:''));
   if(msg.q['1']||msg.q['2']){ draft.q={'1':msg.q['1'],'2':msg.q['2']}; ['1','2'].forEach(function(k){ var o=document.getElementById('o-h'+k); if(o) o.textContent=draft.q[k]; }); updHotAmt(); }
   if(msg.pay){ var b=document.querySelector('[data-hpay="'+msg.pay+'"]'); if(b){ draft.pay=msg.pay; press('[data-hpay]',b); } }
   if(msg.kit){ var k=document.querySelector('[data-hkit="1"]'); if(k){ draft.kit=true; press('[data-hkit]',k); updHotAmt(); } }
@@ -2050,7 +2054,7 @@ async function bcFix(cust){ var s=byId(sheetPreset); if(!s) return; var r=await 
    on the phone for the day (no reception → that copy, with its time), and gone the next day. Only the driver's card — no mails, receipts or office fields. */
 var BC_LS='gazgal-bcard';
 function bcCustOf(s){ var n=String(custNo(s)||'').trim(); return /^\d{1,5}$/.test(n) && +n ? String(+n) : ''; }
-function bcBtn(s){ return bashanOn() && bcCustOf(s) ? '<button class="linkish" type="button" data-sheet="bcard" data-preset="'+esc(s.id)+'" style="display:inline;padding:0 6px">👤 כרטיס לקוח</button>' : ''; }
+function bcBtn(s){ return bashanOn() && bcCustOf(s) ? '<button class="linkish" type="button" data-sheet="bcard" data-preset="'+esc(s.id)+'" style="display:inline;padding:0 6px;margin-inline-start:8px">👤 כרטיס לקוח</button>' : ''; }
 function bcStore(){ var o=null; try{ o=JSON.parse(localStorage.getItem(BC_LS)||'null'); }catch(e){}
   if(!o || o.day!==todayStr()){ o={day:todayStr(), cards:{}}; try{ localStorage.setItem(BC_LS, JSON.stringify(o)); }catch(e){} } return o; }
 function bcKeep(k){ var o=bcStore(); o.cards[String(k.cust)]={at:Date.now(), k:k};
@@ -2139,7 +2143,7 @@ async function pollInbox(quiet,force){
   try{
     bot.inbox.forEach(function(m){ if(m.ack) msgSend(m); });
     var last=bot.inbox.reduce(function(t,m){ return Math.max(t,m.received||0); },0), asked=Date.now();
-    var r=await botFetch('/api/inbox'+(last?'?since='+(last-1):''));
+    var r=await botFetch('/api/inbox?rem=1'+(last?'&since='+(last-1):''));   /* rem: what is written on the order in Bashan comes apart from the words */
     if(r.status===401||r.status===403){ setBotStatus('off'); try{ localStorage.removeItem(BC_LS); }catch(e){} render(); return; }   /* disconnected: no customer's card stays on the phone (Jarvis #478) */
     var j=await r.json(), before=newCount(), fresh=0;
     (j.messages||[]).forEach(function(m){ var i=bot.inbox.findIndex(function(x){ return x.id===m.id; });
@@ -2412,7 +2416,7 @@ async function openInboxMsg(id){
   var blob=null;
   if(m.has_image){ try{ var r=await botFetch('/api/image/'+encodeURIComponent(id)); if(r.ok) blob=await r.blob(); }catch(e){} if(!blob){ toast('אין קליטה — הצילום לא ירד. נסה שוב.'); return; } }
   if(m.status==='new') msgSay(m, 'seen', '');
-  closeSheet(); bot.ackId=id; officeIn={blob:blob, text:m.text||''}; openSheet('office');
+  closeSheet(); bot.ackId=id; officeIn={blob:blob, text:m.text||'', rem:m.rem||''}; openSheet('office');
 }
 async function pairAdmin(){
   var inp=document.getElementById('adminCode'), err=document.getElementById('pairErr'), code=inp?inp.value:''; if(!code) return;
@@ -3887,7 +3891,7 @@ function showErr(id,msg){ var e=document.getElementById(id); e.hidden=false; e.t
    and amounts are today's), and only the driver's own input is laid back on top. Photos are not kept — taken again.
    A stop that was closed or changed meanwhile (the office cancelled, another phone, a re-order) is NOT restored, and the
    confirm functions check again before writing — so an interrupted sheet can never write onto a non-pending stop. */
-var APP_VER='3.60', RESUME_LS='gazgal-ui-resume', RESUME_KINDS=['deliver','fail','hot','task','mktask','count','facility','safety','split','fuel','fault','pastecounts','close','order'];
+var APP_VER='3.61', RESUME_LS='gazgal-ui-resume', RESUME_KINDS=['deliver','fail','hot','task','mktask','count','facility','safety','split','fuel','fault','pastecounts','close','order'];
 var STOP_KINDS=['deliver','fail','safety','split'];   /* these write to one stop — restored only while it is still pending */
 var sheetKind='', sheetPreset='', sheetStop='', resumeT=null, sheetDirty=false;
 /* #220 (problems 5, 6): a sheet with something typed in it asks before it is thrown — a tap outside or Android's back; "ביטול"
@@ -4379,7 +4383,7 @@ async function sendNote(c, paper, day, sg){
   var d=c.dn, e=function(v){ return encodeURIComponent(String(v||'')); }, blob=null, st=0;
   try{ blob=await paperPdf(paper); }catch(x){ return x && x.libs ? 0 : null; }
   if(c.dn!==d) return null;
-  try{ st=(await botFetch('/api/dn/file/'+d.no+(d.signed && !sg ? '?nosig=1' : ''),{method:'POST', headers:{'content-type':'application/pdf', 'x-dn-name':e(c.name), 'x-dn-cust':e(custNo(c)), 'x-dn-city':e(c.city), 'x-dn-day':e(day), 'x-dn-signed':d.signed?'1':'0'}, body:blob})).status; }catch(x){}
+  try{ st=(await botFetch('/api/dn/file/'+d.no+'?order='+encodeURIComponent(ordNo(c))+(d.signed && !sg ? '&nosig=1' : ''),{method:'POST', headers:{'content-type':'application/pdf', 'x-dn-name':e(c.name), 'x-dn-cust':e(custNo(c)), 'x-dn-city':e(c.city), 'x-dn-day':e(day), 'x-dn-signed':d.signed?'1':'0'}, body:blob})).status; }catch(x){}
   return sentOk(st); }
 function noteBad(c, late){ toast('⚠ המשרד לא קלט את תעודת משלוח '+dnNo(c.dn.no)+(late ? ' מיום שכבר נסגר. להודיע למשרד' : '. אפשר לשלוח אותה ביד: 🧾 ליד הלקוח ← ״צרף את ה־PDF״'), 8000); }
 /* FEEDBACK #92: a safety problem goes to the office's "to handle" list — once; without signal, later */
@@ -4423,7 +4427,7 @@ async function lateDay(id){   /* → false: no reception, the days after it wait
         if(s.result && c.result && s.result.at===c.result.at){ if(c.result.safeUp) s.result.safeUp=true; if(c.result.safeBad) s.result.safeBad=1; } }); st.put(r,id); }; }); }
   await idbEdit('kv','dayIndex',function(l){ return (l||[]).map(function(x){ return x.id===id && x.wait!==left ? Object.assign({},x,{wait:left}) : x; }); });
   return on; }
-function dnMobile(c){ return contacts(c).filter(function(x){ return /^05/.test(x.num); })[0] || null; }
+function dnMobile(c){ return contacts(c).filter(function(x){ return /^05/.test(x.num) && x.label!==IN_NOTE; })[0] || null; }   /* a document is not offered to a number that is only in the remarks: it may be somebody else's */
 /* FEEDBACK #121 (נדיר, 22/10): a document goes to the WhatsApp number the customer gives — also one not saved in the
    phone's contacts. Two steps, nothing uploaded anywhere: (1) a chat opens with that number and a short message;
    (2) the PDF is attached through the phone's share — that chat is now first in WhatsApp's list. */
