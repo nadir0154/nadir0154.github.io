@@ -204,7 +204,7 @@ td.v,th.v{text-align:end}
 .toast{position:fixed;inset-inline:16px;bottom:calc(140px + env(safe-area-inset-bottom,0px));z-index:50;max-width:488px;margin:0 auto;background:var(--ink);color:var(--bg);border-radius:12px;padding:12px 14px;font-weight:800;text-align:center}
 .toast .tundo{flex:none;background:transparent;color:var(--bg);border:1.5px solid var(--bg);border-radius:10px;padding:6px 12px;font:inherit;font-weight:800;min-height:48px}   /* was light on light: the button could not be read (25/12) */
 .toast.up{bottom:auto;top:calc(12px + env(safe-area-inset-top,0px))}
-.done-li{opacity:.82}
+.done-li{opacity:.82}.done-li .tag{white-space:normal;border-radius:12px;display:inline-block}.done-li>div{min-width:0}   /* what the other driver supplied and what he did not is a long line, and it made the whole screen wider than the phone */
 .li-main{background:none;border:0;padding:0;text-align:start;min-width:0;min-height:48px}
 .sm14{font-size:14px} .paper .sm14{font-size:12.5px}   /* #220: on the screen 14px; on the printed page as it was (Jarvis, #223) */
 .drag{width:48px;height:48px;display:flex;align-items:center;justify-content:center;font-size:24px;color:var(--muted);touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none}
@@ -438,7 +438,7 @@ function migrate(s){
 }
 function load(){ try{ var r=localStorage.getItem(KEY); if(r){ var s=JSON.parse(r); if(s && s.stops) return migrate(s); } }catch(e){} return migrate(fresh()); }
 function save(){ try{ localStorage.setItem(KEY, JSON.stringify(state)); save.ok=true; }catch(e){ save.ok=false; } if(typeof scheduleBackup==='function') scheduleBackup(); if(typeof scheduleLive==='function') scheduleLive(); }
-state = load();
+state = load(); splitPays();
 save();   /* pins the work day of a day that started on an older version */
 var prices={}; try{ prices=JSON.parse(localStorage.getItem('gazgal-prices')||'{}')||{}; }catch(e){ prices={}; }
 function priceOf(code){ return PRICE[code]!=null ? PRICE[code] : (prices[code]||0); }
@@ -513,6 +513,9 @@ function totalOf(s,actual){
   var d = ord ? dg*(Math.min(g,ord)/ord) : 0;
   return Math.max(0, Math.round((g-d+deposits(s.items,actual))*100)/100);
 }
+/* the total of an order as the journal has it. 0 is a total too: a full discount, and it was asked for in full at the door (#891). null: it was not written, and then the lines count */
+function totalIn(v){ var n=parseFloat(String(v==null?'':v).replace(/,/g,'')); return isNaN(n) ? null : n; }
+function journalDisc(x){ return x.total==null ? 0 : Math.round((gross(x.items,false)-x.total)*100)/100; }
 function changed(s){ return s.kind!=='task' && s.status==='delivered' && s.items.some(function(i){ return (i.actual||0)!==i.qty; }); }
 function byId(id){ return state.stops.filter(function(x){ return x.id===id; })[0]; }
 /* the number of the order in Bashan: on a stop of the journal it is the stop's own id; on one that came during the day — only what was written for it */
@@ -531,6 +534,13 @@ function collects(s){ var m=mode(s); return m==='collect' || m==='verify'; }
 function unpriced(s){ return s.kind!=='task' && (s.items||[]).length>0 && s.items.every(function(i){ return !(+i.price); }) && !s.discGross; }
 /* nothing to collect here: an order without a price, and no other point of a split order adds to the bill */
 function noCharge(s){ return collects(s) && unpriced(s) && !splitRest(s); }
+/* 🏷️ the whole order is discounted in Bashan: its lines have prices, and its total there is 0 (#891). Nothing is collected for what was ordered; what is supplied over it is collected, as any addition */
+function allOff(s){ return collects(s) && (s.discGross||0)>0 && !totalOf(s,false); }
+function asksPay(s){ return collects(s) && !noCharge(s) && !allOff(s); }
+/* no money passed here, and why (#898). "שולם מראש" is said only of an order that is marked as paid: one without a price was written so too, and the clerk did not look for its sum */
+function noneText(s){ var m=mode(s), r=s.result||{}, w=r.paidWith && byId(r.paidWith);
+  return m==='task' || (r.payment||{}).pickup ? 'ללא תשלום' : m==='credit' ? 'אשראי' : m==='standing' ? 'הו״ק' : m==='paid' ? 'שולם מראש' : w ? 'שולם בנקודה '+(w.point||'הראשונה') :
+    allOff(s) ? 'הנחה מלאה בבש״ן' : unpriced(s) ? (s.amtBy ? 'ללא חיוב, הוקלד סכום 0' : 'ללא מחיר, לבדיקת המשרד') : '⚠ לא נרשם תשלום'; }
 var IN_NOTE='מההערה';
 function contacts(s){
   var out=[], note=s.note||'', seen={};
@@ -1105,7 +1115,7 @@ function parseJournal(pages){
         if(of.orderCut){ cut=true; oid=of.order+'-'+of.cust; var dup=0; while(stops.some(function(x){ return x.id===oid+(dup?'-'+dup:''); })) dup++; if(dup) oid+='-'+dup; }
         s={id:oid, row:of.orderCut ? stops.length+1 : +of.row, cust:of.cust||'', name:of.name||'', street:of.street||'', house:of.house||'', ent:of.ent||'', apt:of.apt||'', city:'',
            type: TYPE_BY_CODE[tc] || tl || 'באספקה', paidFlag: /ש/.test(of.paid||''), /* the PDF's own "paid" column — not SHULMA, which holds only כ / ל / empty (never ש; checked 09/12). Bashan: bashanPaid */ disc: parseFloat(of.disc)||0,
-           total: parseFloat(String(of.total||'').replace(/,/g,''))||0, items:[], note:'', phones:['',''], status:'pending', result:null, hot:false};
+           total: totalIn(of.total), items:[], note:'', phones:['',''], status:'pending', result:null, hot:false};
         stops.push(s); return;
       }
       if(!s) return;
@@ -1125,7 +1135,7 @@ function parseJournal(pages){
   stops.forEach(function(x){ x.name=fixBr(x.name); x.street=fixBr(x.street); x.note=fixBr(x.note); x.city=fixBr(x.city).replace(/\S*@\S*/g,' ').replace(/\s+/g,' ').trim(); });
   /* derive the gross discount from Bashan's own total so the amount always matches the journal */
   var cities={};
-  stops.forEach(function(x){ var g=gross(x.items,false); x.discGross = x.total ? Math.round((g-x.total)*100)/100 : 0; if(x.city) cities[x.city]=(cities[x.city]||0)+1; });
+  stops.forEach(function(x){ x.discGross = journalDisc(x); if(x.city) cities[x.city]=(cities[x.city]||0)+1; });
   var topCity=Object.keys(cities).sort(function(a,b){ return cities[b]-cities[a]; })[0]||'';
   stops.forEach(function(x){ if(!x.city){ x.city=topCity; x.cityGuess=true; } });
   return {meta:meta, stops:stops, sum:sum, scaled:pages.some(function(l){ return l.scaled; }), cut:cut};
@@ -1245,7 +1255,7 @@ function keepEarly(jno, meta, check){
 }
 async function applyJournal(res, append, src){
   {
-    var tot=res.stops.reduce(function(t,x){ return t+x.total; },0);
+    var tot=res.stops.reduce(function(t,x){ return t+(x.total||0); },0);
     var check={count:res.stops.length, total:Math.round(tot*100)/100, rCount:res.sum.count, rTotal:res.sum.total,
       itemsMissing:res.stops.filter(function(x){ return !x.items.length; }).length, src:src, truncated:!!res.truncated};
     check.ok = (check.rCount==null || check.rCount===check.count) && (check.rTotal==null || Math.abs(check.rTotal-check.total)<0.05) && !check.itemsMissing && !check.truncated;
@@ -1302,13 +1312,13 @@ function bashanStops(list){
   var stops=(list||[]).map(function(x,i){
     var extra=(x.phonesAll||[]).filter(function(p){ return p && p.num; }).map(function(p){ return {num:String(p.num), label:String(p.label||p.kind||'')}; });
     return {id:String(x.id), row:i+1, cust:String(x.cust||''), name:x.name||'', street:x.street||'', house:x.house||'', ent:x.ent||'', apt:x.apt||'', city:x.city||'',
-      type:TYPE_BY_CODE[String(x.tcode||'')] || 'באספקה', paidFlag:bashanPaid(x), receipt:+x.receipt||0, disc:+x.disc||0, total:+x.total||0,
+      type:TYPE_BY_CODE[String(x.tcode||'')] || 'באספקה', paidFlag:bashanPaid(x), receipt:+x.receipt||0, disc:+x.disc||0, total:totalIn(x.total),
       items:(x.items||[]).map(function(it){ return {code:String(it.code||''), desc:it.desc||'', qty:+it.qty||0, price:+it.price||0}; }),
       note:x.note||'', phones:(x.phones||['','']).slice(0,2), phonesMore:extra, block:x.block||null, src:'bashan',
       status:'pending', result:null, hot:false};
   });
   var cities={};
-  stops.forEach(function(x){ var g=gross(x.items,false); x.discGross = x.total ? Math.round((g-x.total)*100)/100 : 0; if(x.city) cities[x.city]=(cities[x.city]||0)+1; });
+  stops.forEach(function(x){ x.discGross = journalDisc(x); if(x.city) cities[x.city]=(cities[x.city]||0)+1; });
   var topCity=Object.keys(cities).sort(function(a,b){ return cities[b]-cities[a]; })[0]||'';
   stops.forEach(function(x){ if(!x.city){ x.city=topCity; x.cityGuess=true; } });
   return stops;
@@ -2223,7 +2233,9 @@ async function pollInbox(quiet,force){
     if(newCount()!==before) redraw();
   }catch(e){ /* no signal — try again next time */ }
 }
-function startPolling(){ if(bot.polling) clearInterval(bot.polling); if(bot.moreTimer) clearInterval(bot.moreTimer); if(!BOT_API || bot.status!=='active') return; bashanCheck(); pollInbox(true); pollMore(); checkRestore(); sendLive(); syncDn(); bot.polling=setInterval(function(){ if(!document.hidden){ pollInbox(); pollOffice(); } }, 60000);
+/* an order that passes between drivers and is still open: asked every minute, and when he comes back to the app (#903) */
+function handAsk(){ if(state.stops.some(function(s){ return s.status==='pending' && (s.handFrom || s.backs && unsure(s)); })) pollTasks(); }
+function startPolling(){ if(bot.polling) clearInterval(bot.polling); if(bot.moreTimer) clearInterval(bot.moreTimer); if(!BOT_API || bot.status!=='active') return; bashanCheck(); pollInbox(true); pollMore(); checkRestore(); sendLive(); syncDn(); bot.polling=setInterval(function(){ if(!document.hidden){ pollInbox(); pollOffice(); handAsk(); } }, 60000);
   bot.moreTimer=setInterval(function(){ pollMore(); }, 180000);
   if(bot.liveTimer) clearInterval(bot.liveTimer); bot.liveTimer=setInterval(function(){ if(!document.hidden) sendLive(); }, 120000); }
 
@@ -2302,12 +2314,12 @@ function officeWord(e){ var msgs=[];
       var open=hit.filter(function(x){ return x.status==='pending'; }), s=open[0]||hit[0];
       var at=new Date(e.at||Date.now()).toLocaleTimeString('he-IL',{hour:'2-digit',minute:'2-digit'}), who=(e.by||'המשרד')+' '+at;
       if(e.paid){ var op={a:e.paid.a||0, how:e.paid.how||'', by:who}, took=hit.some(tookMoney);
-        hit.forEach(function(x){ x.officePaid=op; if(x.status==='pending'){ x.paidFlag=true; if(took) x.paidCheck=true; } });   /* the split's other points too (Jarvis, #476) */
+        hit.forEach(function(x){ x.officePaid=op; if(x.status==='pending'){ x.paidFlag=true; if(took) x.paidCheck=true; } }); splitPays();   /* the split's other points too (Jarvis, #476) */
         if(open.length) msgs.push('💳 '+s.name+' — שולם במשרד, לא גובים'+(took?'. ⚠ בנקודה שכבר סופקה נגבה כסף, לבדוק שלא גובים פעמיים':''));
         else msgs.push(hit.some(function(x){ return x.status==='delivered'; }) ? '⚠ '+s.name+' — המשרד רשם ששולם במשרד, אבל כבר סגרת את העצירה. לבדוק עם המשרד שלא נגבה פעמיים.' : '💳 '+s.name+' — שולם במשרד'); }
       if(e.note){ var word=e.note+(e.qty && open.length>1?' (פעם אחת לכל ההזמנה, לא בכל נקודה)':''); (open.length?open:[s]).forEach(function(x){ x.note=(x.note?x.note+' · ':'')+'משרד ('+who+'): '+word; }); msgs.push('📝 '+s.name+': '+e.note); }
       if(e.cancel && open.length){ open.forEach(function(x){ x.status='failed'; x.items.forEach(function(i){ i.actual=0; });
-        x.result={reason:'בוטל במשרד', text:e.cancel+' ('+who+')', at:Date.now(), empties:{1:0,2:0}}; }); msgs.push('✕ '+s.name+' — בוטל במשרד'+(hit.some(function(x){ return x.status==='delivered'; })?' (מה שעוד לא סופק)':'')); }
+        x.result={reason:'בוטל במשרד', text:e.cancel+' ('+who+')', at:Date.now(), empties:{1:0,2:0}}; }); splitPays(); msgs.push('✕ '+s.name+' — בוטל במשרד'+(hit.some(function(x){ return x.status==='delivered'; })?' (מה שעוד לא סופק)':'')); }
   return msgs; }
 async function pollEdits(){
   if(!BOT_API || bot.status!=='active' || !state.stops.length) return;
@@ -2341,12 +2353,16 @@ async function pollMore(){
     var r=await botFetch('/api/journals'); if(r.ok){ var j=await r.json(), before=bot.journals.length; bot.journals=j.journals||[];
       if(bot.journals.length>before) toast('📄 הגיע יומן מהמשרד'); if(bot.journals.length!==before) redraw(); }
   }catch(e){}
+  await pollTasks();
+  await pollOffice(); if(!bot.restoreKnown) await checkRestore(); if(bot.backupDirty) await doBackup(); pollDebts();   /* the backup first — the server answers by it (Jarvis, #94) */
+  syncPlaces().then(syncStands); flushOutbox(); backfillOutbox(); flushLate(); syncTrucks(); syncFleet(); syncCountLog(); if(lsGet(CLKQ_LS,[]).length) flushClock();
+}
+/* the tasks of the office, and what became of the orders that pass from driver to driver. His own words go first */
+async function pollTasks(){
   await Promise.race([flushAcks(), sleep(8000)]); var asked=Date.now();
   try{ var rt=await botFetch('/api/tasks'); if(rt.ok){ var jt=await rt.json(), had=(bot.tasks||[]).length; bot.tasks=(jt.tasks||[]).filter(function(x){ return !ackQ[x.id] && !(ackDone[x.id]>asked) && !state.stops.some(function(s){ return s.officeTask===x.id; }); });
     if(bot.tasks.length>had){ var nw=bot.tasks[bot.tasks.length-1], nwd=nw.data||{}; toast(nwd.kind==='driverorder' ? '🤝 '+(nwd.fromDriver||'נהג אחר')+' העביר לך הזמנה' : '🛠 מטלה חדשה מהמשרד'); try{ navigator.vibrate && navigator.vibrate([180,80,180]); }catch(e){} redraw(); }
     handSync(jt); } }catch(e){}
-  await pollOffice(); if(!bot.restoreKnown) await checkRestore(); if(bot.backupDirty) await doBackup(); pollDebts();   /* the backup first — the server answers by it (Jarvis, #94) */
-  syncPlaces().then(syncStands); flushOutbox(); backfillOutbox(); flushLate(); syncTrucks(); syncFleet(); syncCountLog(); if(lsGet(CLKQ_LS,[]).length) flushClock();
 }
 /* נדיר 22/12 (#724): a file that was sent to him by mistake (a technician's service order) stayed on the screen, with no way to close it */
 async function removeOfficeJournal(id){ var jr=bot.journals.filter(function(x){ return x.id===id; })[0]||{};
@@ -2426,7 +2442,7 @@ function joinDay(s, m){
 function restoreDay(){
   var b=bot.restore; if(!b) return;
   try{ var s=JSON.parse(b.data); if(!s || !s.stops) throw new Error('bad'); var mem=state.memory, here=state.source!=='sample' && state.stops.length>0;
-    s=joinDay(migrate(s), state); s.memory=Object.assign({}, s.memory||{}, mem||{}); state=s; bot.restore=null; bot.restoreKnown=true; save();
+    s=joinDay(migrate(s), state); s.memory=Object.assign({}, s.memory||{}, mem||{}); state=s; bot.restore=null; bot.restoreKnown=true; splitPays(); save();
     after('✓ היום שוחזר: '+b.done+'/'+b.stops+' עצירות.'+(here?' מה שהיה בטלפון הזה נשאר.':'')+' צילומים (צ׳קים, עמדות) לא עוברים בגיבוי.'); pollOffice(); }   /* and what the office said meanwhile (#841) */
   catch(e){ toast('הגיבוי לא תקין — לא שוחזר'); }
 }
@@ -2463,7 +2479,7 @@ async function pollRequests(){
     if(changed){ save(); redraw(); try{ navigator.vibrate && navigator.vibrate([180,80,180]); }catch(e){} }
   }catch(e){}
 }
-document.addEventListener('visibilitychange',function(){ if(!document.hidden){ pollInbox(); pollOffice(); if(state.phase==='route') sendLive(); sendWaiting(); } });
+document.addEventListener('visibilitychange',function(){ if(!document.hidden){ pollInbox(); pollOffice(); handAsk(); if(state.phase==='route') sendLive(); sendWaiting(); } });
 /* 📱 back in the app, or back in reception: what waited goes now. On an iPhone everything stops while the app is behind another one, and the
    next round of the timer may be three minutes away — by then the phone is in his pocket again (#421) */
 var backAt=0;
@@ -2625,12 +2641,14 @@ function badge(s){
   if(s.kind==='task') return '<div class="collect c-verify"><span>🛠 מטלה'+(s.fake?'<small>הזמנה פיקטיבית ביומן — לא מספקים גז</small>':'')+'</span><span class="num">'+(s.fake?'':esc(taskPayText(s))+' · ')+durText(s)+'</span></div>'+
     '<div class="note" style="font-weight:800;font-size:16px">'+esc(s.task||'')+'</div>';
   if(s.block) return '<div class="collect" style="background:var(--bad-bg);color:var(--bad)"><span>⛔ '+esc(s.block.text)+'<small>מצב הכרטיס בבש״ן</small></span><span></span></div>'+(s.needsOk?'':badgePay(s));
+  if(unsure(s)) return '<div class="collect c-verify"><span>⏳ חזרה אליך מ'+esc(unsure(s).to)+'<small>עוד לא ידוע אם הוא כבר סיפק. לא מספקים לפני שיודעים</small></span><span></span></div>'+badgePay(s);
   if(s.needsOk) return '<div class="collect c-verify"><span>'+(s.okFree?'⏳ המשרד עוד לא אישר<small>אפשר לספק גם לפני התשובה</small>':'⏳ ממתין לאישור המשרד<small>לא מספקים עד שהמשרד מאשר</small>')+'</span><span>'+(s.reqSent?'נשלח':'לא נשלח')+'</span></div>'+badgePay(s);
   return badgePay(s);
 }
 function badgePay(s){
   var md=mode(s), amt=money(totalOf(s,false));
   if(noCharge(s)) return '<div class="collect c-credit"><span>'+(s.amtBy?'✏️ הוקלד סכום 0':'📋 בלי מחיר מבש״ן<small>המשרד מחייב</small>')+'</span><span>ללא חיוב</span></div>';
+  if(allOff(s)) return '<div class="collect c-credit"><span>🏷️ הנחה מלאה<small>לפי בש״ן</small></span><span>לא גובים</span></div>';
   if(md==='collect') return '<div class="collect c-collect"><span>לגבות</span><span class="big num">'+amt+'</span></div>';
   if(md==='verify') return '<div class="collect c-verify"><span>לגבות?<small>'+(s.paidFlag?'':/שולם/.test(s.note||'')?'בהערה כתוב ״שולם״ — לוודא עם הלקוח':'לא מסומן כשולם — לוודא')+'</small></span><span class="big num">'+amt+'</span></div>';
   if(md==='paid') return (s.paidCheck?'<p class="hint" style="color:var(--bad);font-weight:700;margin:0 0 4px">⚠ בנקודה הראשונה של ההזמנה כבר נגבה כסף — לבדוק שלא גובים פעמיים</p>':'')+'<div class="collect c-paid"><span>'+(s.officePaid?'💳 שולם במשרד'+(s.officePaid.a?' '+money(s.officePaid.a):'')+'<small>'+esc([s.officePaid.how,s.officePaid.by].filter(Boolean).join(' · '))+'</small>':'שולם מראש')+'</span><span>לא גובים</span></div>';
@@ -2640,7 +2658,7 @@ function badgePay(s){
 function listTag(s){
   var md=mode(s), a=money(totalOf(s,false));
   if(md==='task') return '<span class="tag t-info">🛠 מטלה</span>'+(isAm(s)?' <span class="tag t-warn">🌅 בבוקר</span>':'');
-  return (s.block?'<span class="tag" style="background:var(--bad-bg);color:var(--bad)">⛔ '+esc(s.block.text.split(' — ')[0])+'</span> ':'')+(isAm(s)?'<span class="tag t-warn">🌅 בבוקר</span> ':'')+(noCharge(s)?'<span class="tag t-info">ללא חיוב</span>':md==='collect'?'<span class="tag t-acc num">לגבות '+a+'</span>':md==='verify'?'<span class="tag t-warn num">לוודא '+a+'</span>':md==='paid'?'<span class="tag t-ok">שולם</span>':'<span class="tag t-info">'+(md==='standing'?'הו״ק':'אשראי')+'</span>')+
+  return (s.block?'<span class="tag" style="background:var(--bad-bg);color:var(--bad)">⛔ '+esc(s.block.text.split(' — ')[0])+'</span> ':'')+(unsure(s)?'<span class="tag t-warn">⏳ חזרה מ'+esc(unsure(s).to)+'</span> ':'')+(isAm(s)?'<span class="tag t-warn">🌅 בבוקר</span> ':'')+(noCharge(s) || allOff(s)?'<span class="tag t-info">ללא חיוב</span>':md==='collect'?'<span class="tag t-acc num">לגבות '+a+'</span>':md==='verify'?'<span class="tag t-warn num">לוודא '+a+'</span>':md==='paid'?'<span class="tag t-ok">שולם</span>':'<span class="tag t-info">'+(md==='standing'?'הו״ק':'אשראי')+'</span>')+
     (s.hot?' <span class="tag t-acc">חמה</span>':'')+(s.cityGuess?' <span class="tag t-warn">יישוב משוער</span>':'')+
     (s.geoHow==='רחוב'?' <span class="tag t-info">📍 לפי הרחוב</span>':s.geoHow==='יישוב'?' <span class="tag t-warn">מיקום משוער</span>':'')+(s.geoHow==='לא נמצא'?' <span class="tag t-bad">לא נמצא במפה</span>':'');
 }
@@ -2784,7 +2802,7 @@ function exitCountCard(){
     '<div class="grid2"><button class="btn btn-accent btn-sm" type="button" data-sheet="count" data-preset="me|יציאה">ספור עכשיו</button><button class="btn btn-ghost btn-sm" type="button" id="skipExitCount">לא היום</button></div></section>';
 }
 function viewRoute(){
-  var c=cur(), p=routePending(), d=done(), out='<main>'+(clockState().state!=='in'?clockCard():'')+exitCountCard()+botCard()+journalChips()+twinCard();   /* on the round: only until he clocked in — the end of the day has it for the clock-out */
+  var c=cur(), p=routePending(), d=done(), out='<main>'+lostCard()+(clockState().state!=='in'?clockCard():'')+exitCountCard()+botCard()+journalChips()+twinCard();   /* on the round: only until he clocked in — the end of the day has it for the clock-out */
   if(!c){
     out+='<section class="card center"><span class="eyebrow">הסבב הושלם</span><h2 style="font-family:var(--display);font-weight:400;font-size:26px">כל העצירות טופלו</h2>'+
     '<p class="muted" style="margin:0">עבור ל״סוף יום״ לספירה ולדוח הסגירה.</p><button class="btn btn-accent" type="button" data-view="end">לסוף יום</button>'+
@@ -2928,7 +2946,7 @@ function dayOf(){ return state.day||state.date; }
 function withDay(D, ph, fn){ var ks=state, kp=photos; state=D; photos=ph||{}; try{ return fn(); } finally { state=ks; photos=kp; } }
 function lastClose(){ try{ return JSON.parse(localStorage.getItem('gazgal-last-close')||'null'); }catch(e){ return null; } }
 function firstCount(point,moment){ return state.counts.filter(function(c){ return c.point===point && c.moment===moment; })[0]||null; }
-function payBucket(s){ if(s.result && s.result.paidWith){ var pw=byId(s.result.paidWith); if(pw && pw!==s && pw.result) s=pw; }
+function payBucket(s){ if(s.result && s.result.paidWith && !(s.result.payment||{}).lost){ var pw=byId(s.result.paidWith); if(pw && pw!==s && pw.result) s=pw; }
   var p=s.result && s.result.payment; return p && !p.top ? bucketOf(p.method) : 'rcpt'; }   /* an addition: the order itself was paid before */
 function bucketOf(m){ return m==='cash'?'cash':m==='cheque'?'cheque':'rcpt'; }
 function isoOf(d){ var m=/^(\d\d)\/(\d\d)\/(\d{4})$/.exec(d||''); return m ? m[3]+'-'+m[2]+'-'+m[1] : new Date().toISOString().slice(0,10); }
@@ -3053,6 +3071,7 @@ function reportText(R){
   if(gaps.length){ L.push(''); L.push('תשלום שונה מהסכום לגבייה:'); gaps.forEach(function(s){ L.push('• '+s.id+' '+s.name+' — '+gapText(s)); }); }
   var discs=R.del.filter(function(s){ return s.result.disc; });
   if(discs.length){ L.push(''); L.push('הנחות:'); discs.forEach(function(s){ L.push('• '+s.id+' '+s.name+' — '+discText(s.result.disc)); }); }
+  var tw=R.del.filter(function(s,i,a){ return s.handTwice && !a.slice(0,i).some(function(x){ return x.handTwice && ordNo(x)===ordNo(s); }); }); if(tw.length){ L.push(''); L.push('⚠ סופקו גם אצל נהג אחר, לבדוק שלא נגבו פעמיים:'); tw.forEach(function(s){ L.push('• '+s.id+' '+s.name+' — '+s.handTwice); }); }
   var pfor=R.del.filter(function(s){ return payForText(s.result.payment); });
   if(pfor.length){ L.push(''); L.push('על מה שולם:'); pfor.forEach(function(s){ L.push('• '+s.id+' '+s.name+' — '+payForText(s.result.payment)); }); }
   var dns=R.del.filter(function(s){ return s.dn; });
@@ -3104,7 +3123,7 @@ function docHtml(){
     '<div class="sec2">פירוט פריקה / העמסה ברמפה ובמתקן</div>'+facLines(R)+
     '<div class="sec2">מכירה של קומפלטים</div>'+
     '<table class="wide"><thead><tr><th>צרכן</th><th>שם</th><th>12/48 ק״ג</th><th>כמות</th><th>אופן תשלום</th><th>הערות</th></tr></thead><tbody>'+
-      (R.kits.length ? R.kits.map(function(k){ return '<tr><td class="c">'+esc(custNo(k.s))+'</td><td>'+esc(k.s.name)+'</td><td class="c">'+k.kg+'</td><td class="c">'+k.n+'</td><td>'+esc(k.s.result.payment.method==='none'?'—':(k.s.result.payment.top?'שולם מראש · תוספת: ':'')+PAY[k.s.result.payment.method])+'</td><td>'+esc(k.s.officeNote||'')+'</td></tr>'; }).join('')
+      (R.kits.length ? R.kits.map(function(k){ return '<tr><td class="c">'+esc(custNo(k.s))+'</td><td>'+esc(k.s.name)+'</td><td class="c">'+k.kg+'</td><td class="c">'+k.n+'</td><td>'+esc(k.s.result.payment.method==='none'?'—':(k.s.result.payment.top?noneText(k.s)+' · תוספת: ':'')+PAY[k.s.result.payment.method])+'</td><td>'+esc(k.s.officeNote||'')+'</td></tr>'; }).join('')
         : '<tr><td class="c" colspan="6">אין</td></tr>')+'</tbody></table>'+
     '<div class="sec2">הערות נוספות</div>'+autoNotes(R)+
     '<div class="row2" style="margin-top:14px">'+
@@ -3152,14 +3171,14 @@ function orderRow(s){
     : '<td class="c" colspan="2"><b>'+(s.status==='failed'?(r.handId?esc(r.reason||''):r.cancelled?'בוטל ע״י המשרד':'לא סופק'):'לא טופל')+'</b></td>';
   var emp = dl ? cell(r.empties[1])+cell(r.empties[2]) : '<td></td><td></td>';
   var how=function(p){ return esc(PAY[p.method])+(p.method==='prepaid'?'':' '+money(p.amount))+(p.method==='cheque' && p.no?' · מס׳ '+esc(p.no):'')+(p.method==='cheque' && p.due?' · '+esc(fmtD(p.due)):''); };
-  var pay = !dl ? '' : py.method==='none' ? esc(s.kind==='task'||py.pickup?'ללא תשלום':mode(s)==='credit'?'אשראי':mode(s)==='standing'?'הו״ק':'שולם מראש') : (py.top?'שולם מראש · תוספת: ':'')+how(py);
-  (dl && r.tops || []).forEach(function(p){ pay+='<div>תוספת: '+how(p)+'</div>'; });
+  var pay = !dl ? '' : py.method==='none' ? esc(noneText(s)) : (py.top?esc(noneText(s))+' · תוספת: ':'')+how(py);
+  (dl && r.tops || []).forEach(function(p){ pay+='<div>תוספת: '+how(p)+'</div>'; }); (dl && r.more || []).forEach(function(m){ pay+='<div>'+esc(m.at)+': '+how(m.p)+'</div>'; });
   var extra = s.items.filter(function(i){ return i.code!=='1' && i.code!=='2' && (i.qty || (dl && i.actual)); })
     .map(function(i){ return (i.qty?'הוזמן '+i.qty+' ':'')+(dl?'סופק '+(i.actual||0)+' ':'')+itemLabel(i); });
   if(dl && payGap(s)) pay+='<div class="chg"><b>'+esc(gapText(s))+'</b></div>';
   if(dl && r.disc) pay+='<div class="chg"><b>'+esc(discText(r.disc))+'</b></div>';
   if(dl && payForText(py)) pay+='<div>על: '+esc(payForText(py))+'</div>';
-  var note=[s.freeDn?'תעודת משלוח בלי הזמנה':s.hot?'הזמנה חמה':'', s.reqId?(s.okBy?'הזמנה מהשטח — אושרה ע״י '+s.okBy:s.okNo && dl?'הזמנה מהשטח — סופקה, והמשרד לא אישר: '+s.okNo:s.needsOk?(s.okFree && dl?'הזמנה מהשטח — סופקה לפני שהמשרד ענה':'הזמנה מהשטח — לא אושרה'):'הזמנה מהשטח'):'', s.amtBy?sumWords(s):'', s.fromJournal?'למשוך מיומן '+s.fromJournal:'', s.splitNote||'', s.status==='failed'?r.reason+(r.safety?': '+r.safety:'')+(r.text?' — '+r.text:''):'', extra.join(' · '),
+  var note=[s.freeDn?'תעודת משלוח בלי הזמנה':s.hot?'הזמנה חמה':'', s.reqId?(s.okBy?'הזמנה מהשטח — אושרה ע״י '+s.okBy:s.okNo && dl?'הזמנה מהשטח — סופקה, והמשרד לא אישר: '+s.okNo:s.needsOk?(s.okFree && dl?'הזמנה מהשטח — סופקה לפני שהמשרד ענה':'הזמנה מהשטח — לא אושרה'):'הזמנה מהשטח'):'', s.amtBy?sumWords(s):'', s.fromJournal?'למשוך מיומן '+s.fromJournal:'', s.splitNote||'', dl && py.lost?'התשלום על כל ההזמנה היה רשום בנקודה השנייה, והיא נפתחה מחדש':'', dl && s.handTwice?'⚠ גם '+s.handTwice+' סיפק את ההזמנה הזאת, לבדוק שלא נגבתה פעמיים':'', s.status==='failed'?r.reason+(r.safety?': '+r.safety:'')+(r.text?' — '+r.text:''):'', extra.join(' · '),
     s.kind==='task' ? '🛠 מטלה: '+(s.task||'')+(s.fake?' — הזמנה פיקטיבית, לא סופק גז':'')+(dl && r.done?' · בוצע: '+r.done:'') : '',
     dl && r.loan && (r.loan[1]||r.loan[2]) ? 'החזיר מושאלים (פיקדון): '+[1,2].filter(function(k){ return r.loan[k]; }).map(function(k){ return r.loan[k]+'×'+(k===1?'12':'48'); }).join(', ') : '',
     dl && s.dn ? '🧾 ת״מ '+dnNo(s.dn.no)+(s.dn.signed?' — נחתמה':' — לא נחתמה (לא בבית)') : '', (s.dnVoid||[]).length ? 'ת״מ '+s.dnVoid.map(dnNo).join(', ')+' בוטלה' : '', s.officeNote||''].filter(Boolean).join(' · ');
@@ -3383,7 +3402,7 @@ function dnListCard(){ var L=state.stops.filter(function(s){ return s.dn && s.dn
       (s.dn.signed?'✍️ נחתמה':'🏠 בלי חתימה')+' · '+(s.dn.up?'📤 במשרד':s.dn.bad?'⚠ המשרד לא קלט — לשלוח ביד':(bot.status==='active'?'⏳ נשלחת למשרד':'לא מחובר למשרד'))+'</div></div></button>'; }).join('')+'</div></section>'; }
 function viewEnd(){
   var R=report();
-  return '<main><div class="hero"><span class="eyebrow">סוף יום</span><h1>'+(journalNos().length ? 'סגירת '+esc(jrWord(journalNos())) : 'סגירת היום')+'</h1></div>'+clockCard()+backupCard()+dnListCard()+
+  return '<main><div class="hero"><span class="eyebrow">סוף יום</span><h1>'+(journalNos().length ? 'סגירת '+esc(jrWord(journalNos())) : 'סגירת היום')+'</h1></div>'+lostCard()+clockCard()+backupCard()+dnListCard()+
   (R.openStops.length?'<div class="note">נשארו '+R.openStops.length+' עצירות פתוחות. אפשר לסגור בכל זאת, והן יופיעו בדוח כ״לא טופלו״.</div>':'')+
   prevCard(R)+
   '<section class="card"><div class="sec" style="margin:0"><h3>ספירת סוף יום — המשאית</h3>'+(R.eve?'<span class="tag t-ok num">'+esc(R.eve.time)+'</span>':'')+'</div>'+
@@ -3557,16 +3576,17 @@ function dAmount(c){ var b=dBase(c), p=draft && draft.disc; return p!=null && p>
 /* 💰 #770: the order was settled before — at the office, in advance, or at its other point — and he supplies more than was settled: that addition is collected here, and
    only it. The window said "paid", and the addition went with no payment and no debt. With two points: what the other one did not take stands against what this one takes
    more, and an addition that was settled there is not asked for again */
-function settled(c){ return !collects(c) || !!(draft && draft.paidBy); }
+function settled(c){ return !collects(c) || allOff(c) || !!(draft && draft.paidBy); }
 function topOf(x){ var p=x.result && x.result.payment; return p && p.top ? p.owed||0 : 0; }
-function topDue(c){ var payer=splitPayer(c), sum=dOwn(c)-totalOf(c,false); if(!payer && mode(c)!=='paid') return 0;
+function topDue(c){ var payer=splitPayer(c), sum=dOwn(c)-totalOf(c,false); if(!payer && mode(c)!=='paid' && !allOff(c)) return 0;
   if(!payer) splitSibs(c).forEach(function(x){ if(x.status!=='pending') sum+=(x.status==='delivered' ? totalOf(x,true) : 0)-totalOf(x,false)-topOf(x); });
   return Math.max(0, Math.round(sum*100)/100); }
 function dDue(c){ return settled(c) ? topDue(c) : dAmount(c); }
 function payChips(L){ return L.map(function(k){ return '<button type="button" class="chip" data-pay="'+k+'" aria-pressed="false">'+PAY[k]+'</button>'; }).join(''); }
+function topWhy(c){ return allOff(c) ? 'סופק יותר ממה שהוזמן' : 'סופק יותר ממה ששולם'; }
 function topHtml(c){ var due=dDue(c), a=c.officePaid && c.officePaid.a || 0, all=splitSibs(c).reduce(function(t,x){ return t+totalOf(x,false); }, totalOf(c,false));
   return '<div id="topBox" class="field"'+(due?'':' hidden')+'><div class="sum"><span>לגבות על התוספת</span><span class="big num" id="dAmt">'+money(due)+'</span></div>'+
-    '<div class="note">סופק יותר ממה ששולם. גובים רק את ההפרש.'+(a>all+0.009 ? ' במשרד נרשמו '+money(a)+', יותר מסכום ההזמנה. אם זה כבר כולל את התוספת, בחר ״'+PAY.prepaid+'״.' : '')+'</div>'+
+    '<div class="note">'+topWhy(c)+'. גובים רק את ההפרש.'+(a>all+0.009 ? ' במשרד נרשמו '+money(a)+', יותר מסכום ההזמנה. אם זה כבר כולל את התוספת, בחר ״'+PAY.prepaid+'״.' : '')+'</div>'+
     '<div class="field"><span class="lbl">איך שולמה התוספת?</span><div class="chips" role="group" aria-label="אמצעי תשלום">'+payChips(['cash','cheque','office','bank','later','prepaid','unpaid'])+'</div></div>'+
     payBoxes(c)+(collects(c)?'':'<div class="chips"><button type="button" class="chip" data-wantpc="1" aria-pressed="'+!!draft.wantPc+'">🧾 הלקוח מבקש קבלה / אישור תשלום</button></div>')+'</div>'; }
 /* what the customer handed over: cash, a cheque, or a bank transfer's photo */
@@ -3767,6 +3787,7 @@ function openSheet(kind,preset){
   if(kind==='deliver' && c && c.kind==='task'){ html=taskDoneSheet(c); kind=''; }
   if(kind==='task'){ html=newTaskSheet(preset==='pickup'); }
   if(kind==='mktask'){ html=mkTaskSheet(c); }
+  if((kind==='deliver' || kind==='handover') && c && unsure(c)){ html=unsureSheet(c, kind); kind=''; }
   if(kind==='deliver' && c && c.needsOk && !c.okFree){
     /* FEEDBACK #21: no supply until the office approved this order. okFree: added when no journal was loaded (#866) */
     draft={stop:c.id};
@@ -3783,7 +3804,7 @@ function openSheet(kind,preset){
   }
   if(kind==='deliver'){
     var md=mode(c), codes=codesOf(c), payer=splitPayer(c);
-    draft={stop:c.id, q:{}, e:{}, loan:{1:0,2:0}, extra:[], price:{}, method:null, cheque:null, stand:null, paidBy:payer?payer.id:null, extraAmt:payer?0:splitRest(c), pf:[], disc:null, wantDn:false, wantPc:false, asked:collects(c) && !payer && !noCharge(c)};
+    draft={stop:c.id, q:{}, e:{}, loan:{1:0,2:0}, extra:[], price:{}, method:null, cheque:null, stand:null, paidBy:payer?payer.id:null, extraAmt:payer?0:splitRest(c), pf:[], disc:null, wantDn:false, wantPc:false, asked:!payer && asksPay(c)};
     codes.forEach(function(code){ draft.q[code]=ordered(c,code); });
     draft.e[1]=draft.q['1']; draft.e[2]=draft.q['2'];
     var f0=c.status==='pending' && c.form0;   /* reopened (↺): as he left it */
@@ -3797,7 +3818,7 @@ function openSheet(kind,preset){
       '<p class="hint">מיכלים ריקים שהלקוח קיבל בהשאלה ומחזיר עכשיו, מעבר לריקים של ההזמנה. נכנס להערות בדוח, כדי שהמשרד לא יחייב אותו על פיקדון.</p></details>'+
       '<p class="hint">לא סופק גז, רק אספת ריקים? הורד את הגז ל־0 וסמן את הריקים — אין צורך בתשלום.</p></div>'+
     (collects(c) && payer ? '<div class="okbox">שולם בנקודה '+esc(payer.point||'הראשונה')+' — על כל ההזמנה. כאן רק מורידים מיכלים.</div>' : '')+
-    (collects(c) && !payer && !noCharge(c)
+    (asksPay(c) && !payer
       ? '<div class="sum"><span>לגבות</span><span class="big num" id="dAmt">'+money(dAmount(c))+'</span></div>'+
         (draft.extraAmt?'<div class="note">הזמנה מפוצלת: הסכום כולל גם את '+esc(splitSibs(c).filter(function(x){ return x.status==='pending'; }).map(function(x){ return x.point||'הנקודה השנייה'; }).join(', '))+' ('+money(draft.extraAmt)+'). גובים פעם אחת, כאן.</div>':'')+
         (md==='verify'?'<div class="note">'+(/שולם/.test(c.note||'')?'בהערה כתוב ״שולם״. אם הלקוח כבר שילם — בחר ״שולם מראש״.':'ההזמנה לא מסומנת כשולמה. לוודא עם הלקוח.')+'</div>':'')+
@@ -3813,8 +3834,8 @@ function openSheet(kind,preset){
         PAY_FOR.map(function(k){ return '<button type="button" class="chip" data-pfor="'+k+'" aria-pressed="'+(draft.pf.indexOf(k)>=0)+'">'+k+'</button>'; }).join('')+'</div>'+
         '<input class="inp" id="payFor" autocomplete="off" placeholder="פירוט — למשל: חוב מאוגוסט ₪200 (חובה ב״אחר״)"></div>'+
         payBoxes(c)
-      : payer ? '' : (c.tookWas && md==='paid'?'<div class="note" style="color:var(--bad);font-weight:700">⚠ לפני שפתחת מחדש רשמת שקיבלת '+money(c.tookWas.a)+(c.tookWas.m==='cash'?' במזומן':' בצ׳ק')+'. המשרד רשם שההזמנה שולמה, ולכן הסכום לא ייכנס לקופה. לקחת כסף? החזר ללקוח, או כתוב בהערה למשרד.</div>':'')+'<div class="okbox">'+(noCharge(c)?(c.amtBy?'✏️ בהזמנה הזאת הוקלד סכום 0. לא גובים בשטח.':'📋 ההזמנה הגיעה מבש״ן בלי מחיר (למשל מרכזייה) — לא גובים בשטח. המשרד מחייב.'):md==='credit'?'לקוח אשראי — לא גובים בשטח.':md==='standing'?'הוראת קבע — לא גובים בשטח.':c.officePaid?'💳 שולם במשרד'+(c.officePaid.a?' '+money(c.officePaid.a):'')+' ('+esc(c.officePaid.by||'')+') — לא גובים בשטח.':'שולם מראש — לא גובים בשטח.')+'</div>')+
-    (payer || md==='paid' ? topHtml(c) : '')+
+      : payer ? '' : (c.tookWas && md==='paid'?'<div class="note" style="color:var(--bad);font-weight:700">⚠ לפני שפתחת מחדש רשמת שקיבלת '+money(c.tookWas.a)+(c.tookWas.m==='cash'?' במזומן':' בצ׳ק')+'. המשרד רשם שההזמנה שולמה, ולכן הסכום לא ייכנס לקופה. לקחת כסף? החזר ללקוח, או כתוב בהערה למשרד.</div>':'')+'<div class="okbox">'+(noCharge(c)?(c.amtBy?'✏️ בהזמנה הזאת הוקלד סכום 0. לא גובים בשטח.':'📋 ההזמנה הגיעה מבש״ן בלי מחיר (למשל מרכזייה) — לא גובים בשטח. המשרד מחייב.'):allOff(c)?'🏷️ בבש״ן יש הנחה מלאה על ההזמנה, והסכום שלה 0. לא גובים בשטח.':md==='credit'?'לקוח אשראי — לא גובים בשטח.':md==='standing'?'הוראת קבע — לא גובים בשטח.':c.officePaid?'💳 שולם במשרד'+(c.officePaid.a?' '+money(c.officePaid.a):'')+' ('+esc(c.officePaid.by||'')+') — לא גובים בשטח.':'שולם מראש — לא גובים בשטח.')+'</div>')+
+    (payer || md==='paid' || allOff(c) ? topHtml(c) : '')+
     geoBlock(c)+
     '<div class="field"><label for="park">הערת חנייה (לא חובה)</label><textarea class="inp" id="park" placeholder="למשל: לחנות ברחוב המקביל, הבלונים מאחורי הבית">'+esc(parkOf(c))+'</textarea></div>'+
     '<div class="field"><span class="lbl">תמונת עמדת הבלונים (לא חובה)</span>'+photoPick('stand','צלם עמדה')+'</div>'+
@@ -3843,7 +3864,9 @@ function openSheet(kind,preset){
   }
   if(kind==='fail'){
     draft={stop:c.id, reason:null};
-    html='<h2>לא סופק — '+esc(c.name)+'</h2><div class="field"><span class="lbl">למה?</span><div class="chips" role="group" aria-label="סיבה">'+
+    var lp=splitSibs(c).filter(function(x){ return x.status==='delivered' && x.result.paidWith===c.id && x.result.payment.lost; })[0];
+    var cp=splitPayer(c); cp=cp && /^(cash|cheque)$/.test(cp.result.payment.method) ? cp : null;
+    html='<h2>לא סופק — '+esc(c.name)+'</h2>'+(lp?'<div class="note">💰 ״'+esc(lp.point||'הנקודה השנייה')+'״ סופקה, והתשלום שלה היה רשום כאן. אחרי הסימון תישאל איך היא שולמה.</div>':'')+(cp?'<div class="note">💰 התשלום על ״'+esc(c.point||'הנקודה הזאת')+'״ כבר נלקח ב״'+esc(cp.point||'הנקודה השנייה')+'״ ('+money(totalOf(c,false))+'). אחרי הסימון תישאל אם החזרת אותו.</div>':'')+'<div class="field"><span class="lbl">למה?</span><div class="chips" role="group" aria-label="סיבה">'+
     REASONS.map(function(r){ return '<button type="button" class="chip" data-reason="'+r+'" aria-pressed="false">'+r+'</button>'; }).join('')+'</div></div>'+
     '<div class="field"><label for="failTxt">פירוט</label><textarea class="inp" id="failTxt" placeholder="חובה רק ב״אחר״"></textarea></div>'+
     geoBlock(c)+   /* #118: the place can be marked also when nothing was delivered (e.g. "לא בבית") */
@@ -3971,7 +3994,7 @@ function showErr(id,msg){ var e=document.getElementById(id); e.hidden=false; e.t
    and amounts are today's), and only the driver's own input is laid back on top. Photos are not kept — taken again.
    A stop that was closed or changed meanwhile (the office cancelled, another phone, a re-order) is NOT restored, and the
    confirm functions check again before writing — so an interrupted sheet can never write onto a non-pending stop. */
-var APP_VER='3.63', RESUME_LS='gazgal-ui-resume', RESUME_KINDS=['deliver','fail','hot','task','mktask','count','facility','safety','split','fuel','fault','pastecounts','close','order'];
+var APP_VER='3.64', RESUME_LS='gazgal-ui-resume', RESUME_KINDS=['deliver','fail','hot','task','mktask','count','facility','safety','split','fuel','fault','pastecounts','close','order'];
 var STOP_KINDS=['deliver','fail','safety','split'];   /* these write to one stop — restored only while it is still pending */
 var sheetKind='', sheetPreset='', sheetStop='', resumeT=null, sheetDirty=false;
 /* #220 (problems 5, 6): a sheet with something typed in it asks before it is thrown — a tap outside or Android's back; "ביטול"
@@ -4121,10 +4144,38 @@ function saveCount(){
    the report shows one row for the order with "סופק ב־2 נקודות". */
 function splitSibs(s){ var root=s.splitOf||s.id; return state.stops.filter(function(x){ return x!==s && (x.id===root || x.splitOf===root); }); }
 /* only a real payment (or a debt written down) covers the other points: empties collected with nothing paid used to close the whole order as paid (#771) */
-function splitPayer(s){ return splitSibs(s).filter(function(x){ return x.status==='delivered' && x.result && x.result.coversSplit && x.result.payment && x.result.payment.method!=='none'; })[0] || null; }
+function splitPayer(s){ return splitSibs(s).filter(function(x){ return x.status==='delivered' && x.result && x.result.coversSplit && (x.result.notFor||[]).indexOf(s.id)<0 && x.result.payment && x.result.payment.method!=='none'; })[0] || null; }
 function splitRest(s){ /* what the other points still add to the bill, when this point takes the payment */
   if(!collects(s)) return 0;
-  return splitSibs(s).reduce(function(t,x){ return t + (x.status==='pending' ? totalOf(x,false) : x.status==='delivered' && x.result.paidWith===s.id ? totalOf(x,true)-topOf(x) : 0); }, 0); }
+  return splitSibs(s).reduce(function(t,x){ return t + (x.status==='pending' ? totalOf(x,false) : x.status==='delivered' && x.result.paidWith===s.id ? ownDue(x) : 0); }, 0); }
+/* what a supplied point is worth, without an addition that was settled there */
+function ownDue(x){ var p=x.result.payment||{}; p=p.lost||p; return Math.round((totalOf(x,true)-(p.top ? p.owed||0 : 0))*100)/100; }
+/* #892: the money of both points was written at one of them, and that one was opened again (↺): nobody has paid for the other one now. It is a debt, in the cash and in the report, and not
+   "paid", until the first is confirmed again with a payment, or he says how this one was paid (lostCard). lost — what was written on it before. Run after whatever changes a point */
+function splitPays(){ state.stops.forEach(function(x){ var r=x.result; if(x.status!=='delivered' || !r || !r.paidWith) return;
+  var p=r.payment||{method:'none',amount:0}, by=splitPayer(x), sum;
+  if(by || x.officePaid || !collects(x)){ if(p.lost) r.payment=p.lost; if(by) r.paidWith=by.id; else { delete r.paidWith; if(x.officePaid) x.paidFlag=true; } return; }
+  if(p.lost) return; sum=ownDue(x); if(!(sum>0)) return;
+  r.payment=p.top ? {method:p.method, amount:p.method==='unpaid' ? Math.round((p.owed+sum)*100)/100 : p.amount, owed:Math.round((p.owed+sum)*100)/100, no:p.no, due:p.due, proof:p.proof, lost:p} : {method:'unpaid', amount:sum, owed:sum, lost:p}; }); splitOver(); }
+/* the other way round: all of the order was paid for here, and at the other point it was not supplied in the end, or less than was ordered. What is owed is what was supplied. A sum that is still to
+   be paid (a debt, "ישלם למשרד") is written for that. Money that was taken stays as it was written, and what is over is said in the report, and asked about (overCard). Supplied after all: as it was */
+function overOf(c){ var r=c.result; return Math.round(splitSibs(c).reduce(function(t,x){ var y=x.result||{}; return (r.notFor||[]).indexOf(x.id)>=0 || y.handId ? t : t+(x.status==='failed' ? totalOf(x,false) : x.status==='delivered' && y.paidWith===c.id ? Math.max(0,totalOf(x,false)-totalOf(x,true)) : 0); },0)*100)/100; }
+function splitOver(){ state.stops.forEach(function(c){ var r=c.result||{}, p=r.payment, w, off, sum; if(c.status!=='delivered' || !r.coversSplit || !p || p.method==='none') return;
+  off=overOf(c); w=p.cut; if((w?w.off:0)===off) return;
+  if(w){ p.amount=w.a; if(w.o==null) delete p.owed; else p.owed=w.o; delete p.cut; } if(!off) return;
+  p.cut={off:off, a:p.amount, o:p.owed}; sum=Math.max(0,Math.round(((p.owed==null?p.amount:p.owed)-off)*100)/100);
+  if(p.method==='unpaid' || p.method==='later'){ p.amount=sum; if(p.owed!=null) p.owed=sum; } else p.owed=sum; }); }
+/* cash or a cheque for what was not supplied: he gave it back, or it is with him */
+function overCard(){ return state.stops.filter(function(c){ var p=c.status==='delivered' && (c.result||{}).payment; return p && p.cut && !p.cut.ok && (p.method==='cash' || p.method==='cheque') && payGap(c)>0; }).map(function(c){
+  var p=c.result.payment, g=money(payGap(c)), x=splitSibs(c)[0]||{};
+  return '<section class="card" role="alert"><h3>💰 '+esc(c.name)+' — נלקחו '+g+' יותר</h3><p style="margin:0">ב״'+esc(c.point||'נקודה אחת')+'״ נלקחו '+money(p.amount)+(p.method==='cash'?' במזומן':' בצ׳ק')+' על כל ההזמנה, וב״'+esc(x.point||'נקודה השנייה')+'״ '+(x.status==='failed' || !gasActual(x)?'לא סופק':'סופק פחות')+'.</p>'+
+    (p.method==='cash'?'<button class="btn btn-accent" type="button" data-paygive="'+esc(c.id)+'">החזרתי ללקוח '+g+'</button>':'')+'<button class="btn btn-ghost btn-sm" type="button" data-paykeep="'+esc(c.id)+'">'+(p.method==='cash'?'הכסף אצלי, לרשום בדוח':'✓ הבנתי, לרשום בדוח')+'</button></section>'; }).join(''); }
+function gasActual(x){ return (x.items||[]).reduce(function(t,i){ return t+(isDep(i)?0:(i.actual||0)); },0); }
+/* that point stands closed without a payment, and the one that was paid for there was supplied: asked here, until he answers */
+function lostCard(){ return state.stops.filter(function(x){ var r=x.status==='delivered' && x.result, w=r && r.paidWith && byId(r.paidWith); return r && r.payment && r.payment.lost && !(w && w.status==='pending'); }).map(function(x){
+  var w=byId(x.result.paidWith)||{}, at='״'+(x.point||'הנקודה השנייה')+'״', p=x.result.payment;
+  return '<section class="card" role="alert"><h3>💰 '+esc(x.name)+' — איך שולם על '+esc(at)+'?</h3><p style="margin:0">'+esc(at)+' סופקה ('+esc(deliveredText(x))+'), והתשלום שלה היה רשום ב״'+esc(w.point||'הנקודה הראשונה')+'״, שנסגרה עכשיו בלי תשלום. בינתיים רשום חוב של <b class="num">'+money(p.owed-(p.method==='unpaid'?0:p.amount))+'</b>.</p>'+
+    '<button class="btn btn-accent" type="button" data-payask="'+esc(x.id)+'">לרשום איך שולם</button><button class="btn btn-ghost btn-sm" type="button" data-payowe="'+esc(x.id)+'">לא שולם, להשאיר כחוב</button></section>'; }).join('')+overCard(); }
 function gasQty(s){ return s.items.reduce(function(t,i){ return t+(isDep(i)?0:(i.qty||0)); },0); }
 function splitBtn(s){
   if(s.status!=='pending') return '';
@@ -4181,14 +4232,14 @@ function applySplit(){
     var m=putAt(n,sp); save(); redraw(); toast(n2+': '+m);
   }).catch(function(){});
 }
-function unsplit(id){
-  var s=byId(id), root=byId(s.splitOf||s.id), kids=state.stops.filter(function(x){ return x.splitOf===root.id; });
+function unsplit(id){ var s=byId(id); joinBack(byId(s.splitOf||s.id)); save(); render(); toast('הפיצול בוטל — חזרה להזמנה אחת'); }
+function joinBack(root){ var kids=state.stops.filter(function(x){ return x.splitOf===root.id; }); if(!kids.length) return;
   kids.forEach(function(k){ k.items.forEach(function(i){ var ex=root.items.filter(function(x){ return x.code===i.code && x.price===i.price; })[0];
       if(ex) ex.qty+=i.qty; else root.items.push({code:i.code, desc:i.desc, price:i.price, qty:i.qty}); });
     root.discGross=Math.round(((root.discGross||0)+(k.discGross||0))*100)/100;
     if(!root.form0 && k.form0) root.form0=k.form0;
     state.stops.splice(state.stops.indexOf(k),1); });
-  formCut(root, root.items.map(function(i){ return i.code; })); delete root.point; save(); render(); toast('הפיצול בוטל — חזרה להזמנה אחת');
+  formCut(root, root.items.map(function(i){ return i.code; })); delete root.point;
 }
 /* the report's single row for a split order */
 function mergedStop(s){
@@ -4198,22 +4249,43 @@ function mergedStop(s){
     if(!ex){ ex={code:i.code, desc:i.desc, price:i.price, qty:0, actual:0}; items.push(ex); }
     ex.qty+=i.qty||0; ex.actual+=p.status==='delivered'?(i.actual||0):0; }); });
   var res=null;
-  if(dl.length){ var paid=function(p){ return !!p.result.payment && p.result.payment.method!=='none'; }, payer=dl.filter(function(p){ return !p.result.paidWith && paid(p); })[0]||dl.filter(function(p){ return !p.result.paidWith; })[0]||dl[0];   /* the point where it was paid, not one where only empties were collected (#771) */
-    res={payment:payer.result.payment, tops:dl.filter(function(p){ return p!==payer && topOf(p); }).map(function(p){ return p.result.payment; }), empties:{1:0,2:0}, loan:{1:0,2:0}};
+  if(dl.length){ var paid=function(p){ return !!p.result.payment && p.result.payment.method!=='none'; }, own=function(p){ return !p.result.paidWith || !!(p.result.payment||{}).lost; }, payer=dl.filter(function(p){ return own(p) && paid(p); })[0]||dl.filter(own)[0]||dl[0];   /* the point where it was paid, not one where only empties were collected (#771) */
+    res={payment:payer.result.payment, tops:dl.filter(function(p){ return p!==payer && topOf(p); }).map(function(p){ return p.result.payment; }), more:dl.filter(function(p){ return p!==payer && own(p) && paid(p) && !topOf(p); }).map(function(p){ return {at:p.point||'הנקודה השנייה', p:p.result.payment}; }), empties:{1:0,2:0}, loan:{1:0,2:0}, disc:(dl.filter(function(p){ return p.result.disc; })[0]||{result:{}}).result.disc};
     dl.forEach(function(p){ [1,2].forEach(function(k){ res.empties[k]+=p.result.empties[k]||0; res.loan[k]+=(p.result.loan||{})[k]||0; }); }); }
   else { var fp=parts.filter(function(p){ return p.status==='failed'; })[0]; res=fp?fp.result:null; }
   var st=dl.length ? 'delivered' : parts.some(function(p){ return p.status==='pending'; }) ? 'pending' : 'failed';
   var all=dl.length===parts.length;
   var note=(all?'סופק ב־':'פוצל ל־')+parts.length+' נקודות: '+parts.map(function(p){ return (p.point||'נקודה')+' '+(p.status==='delivered'?deliveredText(p):p.status==='failed'?'לא סופק ('+p.result.reason+')':'לא טופל'); }).join(' · ');
-  return Object.assign({}, s, {items:items, status:st, result:res, splitNote:note, officeNote:parts.map(function(p){ return p.officeNote; }).filter(Boolean).join(' · ')});
+  return Object.assign({}, s, {items:items, status:st, result:res, discGross:Math.round(parts.reduce(function(t,p){ return t+(p.discGross||0); },0)*100)/100, splitNote:note, officeNote:parts.map(function(p){ return p.officeNote; }).filter(Boolean).join(' · ')});
 }
+/* an order he took back from another driver (#903). b.ok: 1 — that phone said that nothing of it was supplied there · 2 — he says that they have spoken. Until then it is not supplied here, and
+   not handed on: the other one may have supplied it where there is no reception, and taken the money */
+function unsure(s){ return (s.backs||[]).filter(function(b){ return !b.ok; }).pop() || null; }
+function unsureSheet(c, kind){ var to=esc(unsure(c).to); draft={stop:c.id, wait:kind}; setTimeout(function(){ backCheck(c.id, kind); }, 0);
+  return '<h2>⏳ חזרה אליך מ'+to+' — '+esc(c.name)+'</h2>'+
+    '<div class="note" style="font-weight:800">עוד לא ידוע אם '+to+' כבר סיפק את ההזמנה. לא מספקים ולא גובים לפני שיודעים.</div>'+
+    '<p class="hint">הטלפון שלו עוד לא ענה. ברגע שיענה, ההזמנה תיפתח לאספקה, ואם הוא כבר סיפק אותה היא תרד מהסבב שלך לבד.</p>'+
+    '<button class="btn btn-accent" type="button" data-backask="'+kind+'">↻ בדוק שוב</button>'+
+    '<button class="btn btn-ghost" type="button" data-backok="'+kind+'">דיברתי עם '+to+', הוא לא סיפק</button>'+
+    '<button class="btn btn-ghost btn-sm" type="button" data-close>סגור</button>'; }
+async function backCheck(id, kind, btn){ var D=draft; if(btn) btn.disabled=true; await Promise.race([pollTasks(), sleep(8000)]); if(btn) btn.disabled=false; if(draft===D && btn && byId(id) && unsure(byId(id))) toast('הטלפון של '+unsure(byId(id)).to+' עוד לא ענה'); }
+/* the answer came, asked for or by itself: the window that waited for it goes on, or closes */
+function backCame(){ var D=draft, c=D && D.wait && byId(D.stop); if(!D || !D.wait) return; if(!c || c.status!=='pending'){ closeSheet(); render(); } else if(!unsure(c)) openSheet(D.wait, D.stop); }
+function backOk(c){ var ids=(c.backs||[]).map(function(b){ return b.id; }); state.stops.forEach(function(s){ (s.backs||[]).forEach(function(b){ if(!b.ok && ids.indexOf(b.id)>=0) b.ok=2; }); }); save(); }
+/* they have spoken, and still his phone may answer otherwise: asked once more before it is written a second time. Without reception it goes on */
+async function deliverNow(btn){ var c=draft && draft.stop && byId(draft.stop), D=draft;
+  if(!c || c.status!=='pending' || !(c.backs||[]).some(function(b){ return b.ok!==1; }) || !BOT_API || bot.status!=='active'){ confirmDeliver(); return; }
+  btn.disabled=true; btn.textContent='בודק שההזמנה עדיין שלך…'; await Promise.race([pollTasks(), sleep(6000)]); btn.disabled=false; btn.textContent='אישור אספקה';
+  if(draft!==D) return;   /* he closed the window meanwhile */
+  if(state.stops.indexOf(c)<0 || c.status!=='pending'){ closeSheet(); render(); return; }   /* handSync has said why */
+  confirmDeliver(); }
 function confirmDeliver(){
   var c=pendGuard(); if(!c) return;
   var total=Object.keys(draft.q).reduce(function(t,k){ return t+(/^dep/.test(k)?0:(draft.q[k]||0)); },0);
   /* FEEDBACK #59: no gas, only empties collected (e.g. a loaned cylinder the customer owed) — saved, no payment needed */
   var back=(draft.e[1]||0)+(draft.e[2]||0)+(draft.loan[1]||0)+(draft.loan[2]||0), pickOnly=!total && back>0;
   if(!total && !back){ showErr('dErr','לא סומנה כמות. רק אספת ריקים? סמן אותם ב״ריקים שנאספו״ או ב״החזיר מיכלים מושאלים״. לא היה כלום — ״לא סופק״.'); return; }
-  var free=noCharge(c);   /* an order without a price: its own items at 0 are right, not missing */
+  var off=allOff(c), free=noCharge(c);   /* an order without a price: its own items at 0 are right, not missing */
   var noPrice=dItems(c).filter(function(i){ return i.actual && !i.price && !c.items.some(function(x){ return x.code===i.code && (free || x.price); }); })[0];   /* a line at 0 beside a line with a price, as the journal wrote them, is not missing one */
   if(noPrice){ var npv=sumOf((document.getElementById('pr-'+noPrice.code)||{}).value); showErr('dErr', npv!==npv ? 'מחיר ל'+ITEM_NAME[noPrice.code]+': '+SUM_ERR+'.' : 'חסר מחיר ל'+ITEM_NAME[noPrice.code]+'.'); return; }
   if(free && dAmount(c)>0){ showErr('dErr','ההזמנה בלי מחיר — אין כאן גבייה. מה שנוסף בשטח: לכתוב בהערה למשרד ולהוריד ל־0.'); return; }
@@ -4246,10 +4318,11 @@ function confirmDeliver(){
   if(ivq && ivq.checked){ var ivt=(document.getElementById('invTo').value||'').trim(); c.invReq={to:ivt}; c.officeNote='🧾 מבקש חשבונית'+(ivt?' → '+ivt:'')+(c.officeNote?' · '+c.officeNote:''); }
   if(draft.notHome) c.officeNote='הלקוח לא היה בבית — סופק לעמדה'+(c.officeNote?' · '+c.officeNote:'');
   if(free && !c.amtBy) c.officeNote='📋 הזמנה בלי מחיר מבש״ן — לא נגבה בשטח'+(c.officeNote?' · '+c.officeNote:'');
-  if(draft.notHome && collects(c) && !free && !draft.paidBy && ['prepaid','office','bank','later'].indexOf(draft.method)<0){
+  if(off) c.officeNote='🏷️ הנחה מלאה בבש״ן — לא נגבה בשטח'+(c.officeNote?' · '+c.officeNote:'');
+  if(draft.notHome && asksPay(c) && !draft.paidBy && ['prepaid','office','bank','later'].indexOf(draft.method)<0){
     showErr('dErr','הלקוח לא בבית ולא שילם — לא מספקים. סמן ״לא סופק״ ← ״'+NOT_HOME_NOPAY+'״.'); return; }
-  if(due || collects(c) && !free && !draft.paidBy && !(pickOnly && !draft.method)){
-    if(!draft.method){ showErr('dErr',due ? 'סופק יותר ממה ששולם. בחר איך שולמה התוספת ('+money(due)+').' : 'בחר איך שולם.'); return; }
+  if(due || asksPay(c) && !draft.paidBy && !(pickOnly && !draft.method)){
+    if(!draft.method){ showErr('dErr',due ? topWhy(c)+'. בחר איך שולמה התוספת ('+money(due)+').' : 'בחר איך שולם.'); return; }
     if(draft.method==='cheque'){
       var camt=sumOf(document.getElementById('chqAmt').value); if(camt!==camt){ showErr('dErr','סכום הצ׳ק: '+SUM_ERR+'.'); return; }
       if(!camt){ showErr('dErr','כתוב את סכום הצ׳ק.'); return; }
@@ -4272,7 +4345,10 @@ function confirmDeliver(){
   if(disc) c.result.disc=disc;
   if(draft.loan[1] || draft.loan[2]) c.result.loan={1:draft.loan[1], 2:draft.loan[2]};
   if(draft.paidBy) c.result.paidWith=draft.paidBy;
-  else if(splitSibs(c).length && collects(c) && pay.method!=='none') c.result.coversSplit=true;   /* the whole split order was paid here */
+  else if(splitSibs(c).length && collects(c) && !off && pay.method!=='none'){ c.result.coversSplit=true;   /* the whole split order was paid here */
+    /* … but not a point that stood closed at that time: "לא סופק", or paid by itself. Its sum was not in what was asked here (splitRest), so when it is opened again it asks for its own. It said "paid at the other point", and nobody paid */
+    var not=splitSibs(c).filter(function(x){ return x.status!=='pending' && !(x.status==='delivered' && x.result.paidWith===c.id); }).map(function(x){ return x.id; }); if(not.length) c.result.notFor=not; }
+  splitPays();
   var park=(document.getElementById('park').value||'').trim();
   state.memory[c.cust]=state.memory[c.cust]||{};
   /* the place itself was saved when it was marked (savePlace, #118) */
@@ -4285,6 +4361,8 @@ function confirmDeliver(){
   var wantDn=draft.wantDn, askedPc=draft.wantPc, wantPc=askedPc && (pay.method==='cash' || pay.method==='cheque');
   if(wantDn && wantPc) c.wantPc=true;   /* both asked: the delivery note first, and on it the payment confirmation is the next step (Jarvis, #17) */
   metricsDone(c.id);   /* the stop is written — the measurement is real */
+  /* whoever handed it to me hears it now, and not at the next poll; and whoever I took it back from, that I supplied it (#903) */
+  if(c.handFrom) handWords(); if(total && c.backs) c.backs.forEach(function(b){ taskAck(b.id,'mine',deliveredText(c)); });
   after('✓ '+c.name+(pay.method!=='none' ? ' · '+(pay.top?'תוספת: ':'')+PAY[pay.method]+(pay.method==='prepaid'?'':' '+money(pay.amount)) : '')+(disc?' · עם הנחה':''));
   /* FEEDBACK #123: this line stood after "return true" since 17/10 (stage 0) — the delivery note never opened */
   if(wantDn) openSheet('dn', c.id); else if(wantPc) openSheet('paycf', c.id);
@@ -4305,7 +4383,7 @@ function confirmSafety(){
   c.items.forEach(function(i){ i.actual=0; }); c.status='failed';
   c.result={at:Date.now(), reason:SAFETY, safety:draft.safety, text:txt, empties:{1:0,2:0}, time:new Date().toLocaleTimeString('he-IL',{hour:'2-digit',minute:'2-digit'})};
   if(draft.safetyImg){ photos['s-'+c.id]=draft.safetyImg; savePhotos(); }
-  c.result.safeUp=false; save(); render(); setTimeout(flushSafety, 500);
+  c.result.safeUp=false; splitPays(); save(); render(); setTimeout(flushSafety, 500);
   /* the next step is to tell the office right away: WhatsApp with the details, or a call.
      the stop is written — from here this is only a message card: no resume, no further saving */
   sheetKind=''; sheetStop=''; clearResume();
@@ -4321,8 +4399,8 @@ function confirmFail(){
   var txt=(document.getElementById('failTxt').value||'').trim();
   if(!draft.reason){ showErr('fErr','בחר סיבה.'); return; }
   if(draft.reason==='אחר' && !txt){ showErr('fErr','ב״אחר״ צריך לכתוב פירוט.'); return; }
-  c.items.forEach(function(i){ i.actual=0; }); c.status='failed'; c.result={at:Date.now(), reason:draft.reason, text:txt, empties:{1:0,2:0}, cancelled:draft.reason===CANCEL};
-  if(c.officeTask) taskAck(c.officeTask,'failed', draft.reason+(txt?' — '+txt:''));
+  c.items.forEach(function(i){ i.actual=0; }); c.status='failed'; c.result={at:Date.now(), reason:draft.reason, text:txt, empties:{1:0,2:0}, cancelled:draft.reason===CANCEL}; splitPays();
+  if(c.handFrom) handWords(); else if(c.officeTask) taskAck(c.officeTask,'failed', draft.reason+(txt?' — '+txt:''));
   metricsDone(c.id);
   after('נרשם: '+draft.reason);
   return true;
@@ -4569,12 +4647,12 @@ function dnMoney(c){
 }
 function dnPayText(c){
   var r=c.result||{}, p=r.payment||{method:'none'}, md=mode(c);
-  var pw=r.paidWith && byId(r.paidWith), was=r.paidWith ? 'שולם בנקודה '+((pw&&pw.point)||'הראשונה') : ''; if(was && !p.top) return was;
-  var s = p.pickup ? 'ללא תשלום' : p.method==='none' ? (md==='credit'?'לקוח אשראי — חיוב דרך המשרד':md==='standing'?'הוראת קבע':'שולם מראש') :
+  var pw=r.paidWith && !p.lost && byId(r.paidWith), was=r.paidWith && !p.lost ? 'שולם בנקודה '+((pw&&pw.point)||'הראשונה') : '', full=allOff(c) ? 'ללא תשלום — הנחה מלאה' : 'שולם מראש'; if(was && !p.top) return was;
+  var s = p.pickup ? 'ללא תשלום' : p.method==='none' ? (md==='credit'?'לקוח אשראי — חיוב דרך המשרד':md==='standing'?'הוראת קבע':md==='paid'||allOff(c)?full:'חיוב דרך המשרד') :
     p.method==='prepaid' ? 'שולם מראש' : p.method==='later' ? 'לתשלום במשרד' : p.method==='bank' ? 'בהעברה בנקאית'+(p.amount?' — '+money(p.amount):'') : p.method==='unpaid' ? 'לא שולם' :
     'שולם '+PAY[p.method]+' '+money(p.amount)+(p.method==='cheque' && p.no?' (צ׳ק מס׳ '+p.no+')':'');
-  if(p.top) return (was||'שולם מראש')+' · תוספת של '+money(p.owed)+': '+s;
-  return s+(r.coversSplit?' — כולל הנקודה השנייה של ההזמנה':'');
+  if(p.top) return (was||full)+' · תוספת של '+money(p.owed)+': '+s;
+  return s+(r.coversSplit && !r.notFor && !p.cut?' — כולל הנקודה השנייה של ההזמנה':'');
 }
 function dnLines(c){
   var m=dnMoney(c), r=c.result||{}, L=m.lines.map(function(l){ return l.n+' × '+l.name+' — '+money(l.t); });
@@ -4648,6 +4726,7 @@ async function dnShare(id, saveOnly, pc){
    From the office page, typed by the driver, or a "הזמנה פיקטיבית" in the journal (Bashan forces a gas line; the
    real job is in the free text) turned into a task. It goes into the route like any stop and into the report. */
 function reopenStop(r){
+  if(r && r.status==='delivered' && r.backs && !r.handTwice && !splitSibs(r).some(function(x){ return x.status==='delivered'; })) r.backs.forEach(function(b){ taskAck(b.id,'mine',''); });   /* #903: not supplied here after all */
   /* a delivery note already issued keeps its number — the report lists it as cancelled */
   if(r && r.dn){ r.dnVoid=(r.dnVoid||[]).concat([r.dn.no]); delete r.dn; delete photos['sig-'+r.id]; }
   if(r){ var was=r.result||{}, p0=was.payment||{}, no=was.reason==='המשרד לא אישר' || !!r.okNo;
@@ -4656,9 +4735,10 @@ function reopenStop(r){
     if(no){ r.needsOk=true; delete r.okFree; r.okNo=(was.reason==='המשרד לא אישר' && was.text)||r.okNo||'בלי סיבה'; r.reqId='rq-'+r.id+'-'+Date.now(); r.reqSent=false; delete r.okBy; }
     /* the office wrote "paid" after he had closed it: open again, it is paid. Money he had written as taken is not dropped in silence */
     if(r.officePaid && !r.paidFlag){ r.paidFlag=true; if((p0.method==='cash' || p0.method==='cheque') && !p0.top) r.tookWas={m:p0.method, a:p0.amount}; }
-    if(r.officeTask){ delete r.handAcked; taskAck(r.officeTask,'added','נפתח מחדש'); }   /* open again: the office does not see it as done, and who handed it to him may take it back */
-    state.stops.splice(state.stops.indexOf(r),1); var c2=cur(); state.stops.splice(c2?state.stops.indexOf(c2):state.stops.length,0,r);
-    save(); render(); window.scrollTo(0,0); toast(no ? '⏳ '+r.name+' — נפתח מחדש. מחכים שוב לאישור המשרד' : 'נפתח מחדש: '+r.name); if(no) flushRequests(); }
+    if(r.officeTask){ delete r.handAcked; var hw=r.handFrom && handWord(r.officeTask); taskAck(r.officeTask, hw?hw[0]:'added', hw?hw[1]:'נפתח מחדש'); }   /* open again: the office does not see it as done, and who handed it to him may take it back */
+    state.stops.splice(state.stops.indexOf(r),1); var c2=cur(); state.stops.splice(c2?state.stops.indexOf(c2):state.stops.length,0,r); splitPays();
+    var owe=splitSibs(r).filter(function(x){ return x.status==='delivered' && x.result.paidWith===r.id && x.result.payment.lost; })[0];   /* he is told what else that did (#892) */
+    save(); render(); window.scrollTo(0,0); toast(no ? '⏳ '+r.name+' — נפתח מחדש. מחכים שוב לאישור המשרד' : 'נפתח מחדש: '+r.name+(owe ? '. התשלום על ״'+(owe.point||'הנקודה השנייה')+'״ היה רשום כאן, ועד שתאשר שוב היא רשומה כחוב' : ''), owe ? 6000 : 0); if(no) flushRequests(); }
 }
 /* נדיר 03/11: "🤝 העבר לנהג אחר" (the technicians have it since #49). The order goes to the other driver's app, leaves my round as
    "הועברה ל…", his report says "למשוך מיומן ___", and ↺ takes it back while he has not closed it. Online only: nothing leaves my
@@ -4667,7 +4747,7 @@ function handBtn(s){
   if(!BOT_API || bot.status!=='active' || s.status!=='pending' || s.kind==='task' || s.splitOf || splitSibs(s).length || s.dn) return '';
   return '<button class="linkish" type="button" data-sheet="handover" data-preset="'+esc(s.id)+'">🤝 העבר לנהג אחר</button>';
 }
-function handStateText(r){ var st=r.handState||'new'; return (r.handNow?'עברה הלאה ל'+r.handNow+' · ':'')+(st==='added'?'נכנסה לסבב שלו':st==='done'?'סופקה':st==='failed'?'לא סופקה'+(r.handNote?' — '+r.handNote:''):st==='cancelled'?'בוטלה'+(r.handNote?' — '+r.handNote:''):'מחכה שיוסיף לסבב'); }
+function handStateText(r){ var st=r.handState||'new'; return (r.handNow?'עברה הלאה ל'+r.handNow+' · ':'')+(st==='added'?'נכנסה לסבב שלו':st==='done'?(r.handNote||'סופקה'):st==='failed'?'לא סופקה'+(r.handNote?' — '+r.handNote:''):st==='cancelled'?'בוטלה'+(r.handNote?' — '+r.handNote:''):'מחכה שיוסיף לסבב'); }
 function handSheet(c){
   draft={stop:c.id, to:'', toName:''};
   loadHandPeers(c.id);
@@ -4712,7 +4792,8 @@ function handWhy(j){ var e=j&&j.error, why=j&&j.why ? ': '+j.why : '';
   return e==='cancelled' ? 'המשרד ביטל את ההזמנה'+why+'.' : e==='denied' ? 'המשרד לא אישר את ההזמנה'+why+'.' : e==='taken' ? (j.to||'הנהג')+' כבר החזיר את ההזמנה אליו. היא יורדת מהסבב שלך.' : 'ההעברה נדחתה. ההזמנה נשארה אצלך.'; }
 /* what I handed is mine again (the server says so), and nobody else has it: it never stays here as "handed". off — the office cancelled it meanwhile: its word is taken in at once,
    and not at the next poll, or a cancelled order would stand open until then (Jarvis, #852). → what to tell him */
-function handHome(s, off){ var L=state.stops; L.splice(L.indexOf(s),1); var c=cur(); s.status='pending'; s.result=null; L.splice(c?L.indexOf(c)+1:L.length,0,s);
+function handBacked(s, ok){ var h=s.result||{}; if(h.handId) s.backs=(s.backs||[]).filter(function(b){ return b.id!==h.handId; }).concat([{id:h.handId, to:h.handedTo||'הנהג', ok:ok?1:0}]).slice(-5); }
+function handHome(s, off, ok){ var L=state.stops; handBacked(s, ok); L.splice(L.indexOf(s),1); var c=cur(); s.status='pending'; s.result=null; L.splice(c?L.indexOf(c)+1:L.length,0,s);
   if(s.officeTask){ delete s.handAcked; taskAck(s.officeTask,'added','נפתח מחדש'); }
   var w=off && officeWord(off); return w && w.length ? w : ['↩ '+s.name+' — חזרה אליך']; }
 /* ↺ on what I handed: the server decides — he may have closed it already */
@@ -4720,9 +4801,9 @@ async function takeBackHand(r){
   var h=r.result, st=0, j=null;
   try{ var a=await botFetch('/api/driver/handover/cancel',{method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({id:h.handId})}); st=a.status; j=await a.json().catch(function(){ return null; }); }catch(e){}
   if(st===200){ if(j && j.rq && r.needsOk){ r.reqId=j.rq; r.reqSent=true; }   /* the other one asked the office again: its answer is to that request */
-    if(j && j.off){ var w=handHome(r, j.off); save(); render(); toast(w.join(' · ')); pollOffice(); return; }
-    reopenStop(r); pollOffice(); return; }   /* and what the office said while he had it */
-  toast(st===409 ? (j && j.error==='moved' ? (h.handedTo||'הנהג')+' העביר אותה הלאה ל'+j.now+' — לתאם עם '+j.now : (h.handNow||h.handedTo||'הנהג')+' כבר סגר את ההזמנה — אי אפשר להחזיר') : st ? 'לא הצלחתי להחזיר את ההזמנה' : 'אין קליטה — נסה שוב');
+    if(j && j.off){ var w=handHome(r, j.off, j.left); save(); render(); toast(w.join(' · ')); pollOffice(); return; }
+    handBacked(r, j && j.left); reopenStop(r); pollOffice(); return; }   /* and what the office said while he had it */
+  toast(st===409 ? (j && j.error==='moved' ? (h.handedTo||'הנהג')+' העביר אותה הלאה ל'+j.now+' — לתאם עם '+j.now : (h.handNow||h.handedTo||'הנהג')+' כבר סגר את ההזמנה — אי אפשר להחזיר') : st ? 'לא הצלחתי להחזיר את ההזמנה' : 'אין קליטה — נסה שוב'); if(st===409) pollTasks();   /* and what he did with it, on its line */
 }
 /* he adds it to his round. Already here: open — nothing to add; handed away by me before — it comes back; closed — said so */
 function takeHand(ot){
@@ -4736,21 +4817,43 @@ function takeHand(ot){
     journal:state.journal, fromJournal:(jn && journalNos().indexOf(jn)<0) ? jn : '', officeTask:ot.id, handFrom:d.fromDriver||'נהג אחר'});
   taskAck(ot.id,'added','נכנס לסבב'); addStop(s, 'map', '🤝 '+s.name);
 }
+/* an order another driver handed me: one stop, or its points when I split it */
+function handParts(id){ return state.stops.filter(function(s){ return s.handFrom && s.officeTask===id; }); }
+function dropStop(s){ state.stops.splice(state.stops.indexOf(s),1); }
 /* every poll: taken back from me → off my round · what I closed → told to the sender (again until it got through: no signal at
    the door must not let him take back an order I delivered) · what became of what I handed */
 function handSync(jt){
-  var changed=false, msgs=[];
-  (jt.cancelled||[]).forEach(function(x){ var s=state.stops.filter(function(y){ return y.handFrom && y.officeTask===x.id; })[0];
-    if(s && s.status==='pending'){ state.stops.splice(state.stops.indexOf(s),1); changed=true; msgs.push('↩ '+s.name+' — '+(x.result||'ההעברה בוטלה')); }
-    /* he took it back while I closed it without signal: it stays as I closed it, and once I am told to talk to him — a second delivery is on the way (Jarvis, #132) */
-    else if(s && !s.handWarned){ s.handWarned=true; changed=true; msgs.push('⚠ '+s.name+' — '+s.handFrom+' החזיר את ההזמנה, אבל כבר סגרת אותה. לתאם איתו עכשיו!'); } });
+  var changed=false, msgs=[], say=function(m){ msgs.push(m); changed=true; }, of=function(L,st){ return L.filter(function(y){ return y.status===st; }); };
+  (jt.cancelled||[]).concat(jt.twice||[]).forEach(function(x){ var L=handParts(x.id), op=of(L,'pending').filter(function(y){ return !y.handWarned && !y.handTwice; }), dl=of(L,'delivered'), s=dl[0]||L[0];   /* opened again after he was told: he is mending what he wrote, and it does not vanish under his hands */
+    /* nothing of it was supplied here: whoever took it back hears it, and may supply (#903). Not while a word of mine still waits to go, nor before the day of this phone is known (a new phone) */
+    if(x.hand && !x.left && !dl.length && op.length===of(L,'pending').length && !ackQ[x.id] && (state.source==='pdf' || bot.restoreKnown) && !bot.restore) taskAck(x.id,'left','');
+    if(!s) return;
+    /* it was supplied on the other side too: nothing of it stays open here, and both of us are told */
+    if(x.mine && dl.length){ var who=x.by||s.handFrom; op.forEach(dropStop); if(op.length) changed=true;
+      if(!s.handTwice){ dl.forEach(function(y){ y.handTwice=who; if(op.length) y.handPart=true; }); say('⚠ '+s.name+' — גם '+who+' סיפק את ההזמנה הזאת'+(op.length?', ומה שנשאר ממנה ירד מהסבב שלך':'')+'. לדבר איתו עכשיו ולבדוק שלא נגבה פעמיים'); } return; }
+    /* he took it back, and I had supplied it, or one point of it, before I heard: it is mine again, and my word goes once more (handWords). A warning alone left both of us with the whole order */
+    if(dl.length){ if(!s.handWarned){ L.forEach(function(y){ y.handWarned=true; delete y.handAcked; }); say('⚠ '+s.name+' — '+s.handFrom+' החזיר אליו את ההזמנה, אבל כבר סיפקת '+(dl.length<L.length?'חלק ממנה':'אותה')+'. היא נשארת אצלך, והוא מקבל על זה הודעה'); } return; }
+    if(op.length){ op.forEach(dropStop); say('↩ '+s.name+' — '+(x.result||'ההעברה בוטלה')); }
+    /* he took it back while I closed it without signal: it stays as I closed it, and once I am told to talk to him (Jarvis, #132) */
+    else if(!s.handWarned){ s.handWarned=true; say('⚠ '+s.name+' — '+s.handFrom+' החזיר את ההזמנה, אבל כבר סגרת אותה. לתאם איתו עכשיו!'); } });
   handWords();
+  /* I took it back, and he had supplied it before he heard (#903): it leaves my round, so that it is not supplied and paid for twice. I supplied it too — we are both told, and the report says so */
+  (jt.sent||[]).forEach(function(x){ if(x.left) state.stops.forEach(function(y){ (y.backs||[]).forEach(function(b){ if(b.id===x.id && b.ok!==1){ b.ok=1; changed=true; } }); });
+    if(x.status!=='done' && !x.late) return;
+    var b=state.stops.filter(function(y){ return !y.splitOf && (y.backs||[]).some(function(h){ return h.id===x.id; }) && !(y.result && y.result.handId===x.id); })[0]; if(!b) return;
+    var to=b.backs.filter(function(h){ return h.id===x.id; })[0].to, mine=of([b].concat(splitSibs(b)),'delivered');
+    if(mine.length){ if(!b.handTwice){ b.handTwice=to; mine.forEach(function(y){ y.handTwice=to; }); say('⚠ '+b.name+' — גם '+to+' סיפק את ההזמנה הזאת. לדבר איתו עכשיו ולבדוק שלא נגבה פעמיים'); } return; }
+    if(b.handTwice) return;   /* he knows, and opened his own again to mend it */
+    if(x.status!=='done'){ b.handTwice=to; say('⚠ '+b.name+' — סופקה גם אצל '+to+' וגם אצל '+((b.result||{}).handedTo||'נהג אחר')+'. לבדוק שלא נגבתה פעמיים'); return; }   /* he had passed it on to another one */
+    joinBack(b); b.items.forEach(function(i){ i.actual=0; }); b.status='failed';
+    b.result={at:Date.now(), reason:'הועברה ל'+to, text:'', empties:{1:0,2:0}, handId:x.id, handedTo:to, handState:'done', handNote:x.result||'', handNow:x.now||''};
+    say('⚠ '+b.name+' — '+to+' סיפק '+(/^סופק חלק/.test(x.result||'')?'חלק מההזמנה':'את ההזמנה')+' לפני שהחזרת אותה. היא ירדה מהסבב שלך, לא לספק שוב'); });
   (jt.sent||[]).forEach(function(x){ var s=state.stops.filter(function(y){ return y.result && y.result.handId===x.id; })[0], r=s&&s.result;
-    if(!r) return; if(x.status==='cancelled'){ msgs=msgs.concat(handHome(s, x.off)); changed=true; return; }   /* he pressed ↺ and the answer was lost, or the office cancelled it on its way */
-    var now=x.now||'', on=now!==(r.handNow||''); if(r.handState===x.status && !on) return; r.handState=x.status; r.handNote=x.result||''; r.handNow=now; changed=true;
+    if(!r) return; if(x.status==='cancelled'){ msgs=msgs.concat(handHome(s, x.off, x.left)); changed=true; return; }   /* he pressed ↺ and the answer was lost, or the office cancelled it on its way */
+    var now=x.now||'', on=now!==(r.handNow||''); if(r.handState===x.status && !on && (r.handNote||'')===(x.result||'')) return; if(r.handState===x.status && !on){ r.handNote=x.result||''; changed=true; return; } r.handState=x.status; r.handNote=x.result||''; r.handNow=now; changed=true;
     if(on && now) msgs.push('🤝 '+s.name+' — '+(r.handedTo||'הנהג')+' העביר אותה ל'+now);
     if(x.status==='failed') msgs.push('⚠ '+s.name+' — '+(now||r.handedTo||'הנהג')+' לא סיפק: '+(x.result||'')); });
-  if(changed){ save(); redraw(); }
+  if(changed){ save(); redraw(); backCame(); }
   if(msgs.length){ toast(msgs.join(' · ')); try{ navigator.vibrate && navigator.vibrate([180,80,180]); }catch(e){} }
 }
 function taskBtn(s){
@@ -4844,9 +4947,14 @@ async function ackSend(id){ var e; if(!BOT_API || bot.status!=='active') return 
   return true; }
 function flushAcks(){ return Promise.all(Object.keys(ackQ).map(function(id){ if(Date.now()-ackQ[id].at>4*864e5){ delete ackQ[id]; lsSet(ACK_LS,ackQ); return; } return ackGo(id); })); }
 function acksWait(){ var now=Date.now(); return Object.keys(ackQ).filter(function(k){ return now-ackQ[k].at>15000; }).length; }   /* not the seconds it takes to go */
-/* an order another driver handed me, and I closed: he and the office are told, until they have it */
-function handWords(){ state.stops.forEach(function(s){ if(!s.handFrom || s.status==='pending' || s.handAcked || !s.officeTask) return; var now=s.result, r=now||{}, d=s.status==='delivered';
-  taskAck(s.officeTask, d?'done':'failed', d?'סופקה':(r.reason||'')+(r.text?' — '+r.text:'')).then(function(ok){ if(ok && s.status!=='pending' && s.result===now){ s.handAcked=true; save(); } }); }); }   /* closed in another way meanwhile: that is not said yet */
+/* an order another driver handed me, and I closed: he and the office are told, until they have it. Split here into two points it is still one order there (#903): the first point that is supplied
+   is said at once, with what is left; that nothing was supplied — only when all of it is closed */
+function handWord(id){ var L=handParts(id), dl=L.filter(function(s){ return s.status==='delivered'; }), op=L.filter(function(s){ return s.status==='pending'; }), no=L.filter(function(s){ return s.status==='failed'; }),
+    why=function(s){ var r=s.result||{}; return (r.reason||'')+(r.text?' — '+r.text:''); }, at=function(s){ return s.point||s.name; };
+  if(!dl.length) return op.length || !no.length ? null : ['failed', why(no[0])];
+  return ['done', dl.length===L.length && !dl[0].handPart ? 'סופקה' : ['סופק חלק: '+dl.map(function(s){ return at(s)+' '+deliveredText(s); }).join(', '), op.length?'עוד לא סופק: '+op.map(at).join(', '):'', no.length?'לא סופק: '+no.map(function(s){ return at(s)+' ('+why(s)+')'; }).join(', '):''].filter(Boolean).join(' · ')]; }
+function handWords(){ var ids={}; state.stops.forEach(function(s){ if(s.handFrom && s.officeTask && s.status!=='pending' && !s.handAcked) ids[s.officeTask]=1; });
+  Object.keys(ids).forEach(function(id){ var w=handWord(id); if(!w) return; taskAck(id, w[0], w[1]).then(function(ok){ var now=handWord(id); if(!ok || !now || now.join('|')!==w.join('|')) return; handParts(id).forEach(function(s){ if(s.status!=='pending') s.handAcked=true; }); save(); }); }); }   /* closed in another way meanwhile: that is not said yet */
 
 /* ================= FEEDBACK #45 / #46: the route follows the driver's choice =================
    ⤒ or dragging a stop keeps it where the driver put it and re-orders everything after it by the map, from it.
@@ -5106,6 +5214,14 @@ document.addEventListener('click',function(ev){
     if(s && c && s!==c){ var ar=state.stops; ar.splice(ar.indexOf(s),1); ar.splice(ar.indexOf(c),0,s); save(); closeSheet(); render(); window.scrollTo(0,0); toast(s.name+' — העצירה הבאה. השאר לא זז.'); state.lastMoved=s.id; save(); render(); }
     return;
   }
+  if(ds.backask && draft){ backCheck(draft.stop, ds.backask, t); return; }   /* #903 */
+  if(ds.backok && draft && byId(draft.stop)){ var bk=draft.stop; backOk(byId(bk)); openSheet(ds.backok, bk); return; }
+  if(ds.payask && byId(ds.payask)){ reopenStop(byId(ds.payask)); openSheet('deliver', ds.payask); return; }   /* #892 */
+  if(ds.paygive && byId(ds.paygive)){ var gv=byId(ds.paygive), gp=gv.result && gv.result.payment, gg=payGap(gv); if(gp && gp.cut && gg>0){ gp.amount=Math.round((gp.amount-gg)*100)/100;
+      gv.result.notFor=(gv.result.notFor||[]).concat(splitSibs(gv).filter(function(x){ return x.status==='failed'; }).map(function(x){ return x.id; }));
+      var lf=overOf(gv); if(lf) gp.cut={off:lf, a:gp.amount, o:Math.round((gp.owed+lf)*100)/100, ok:1}; else delete gp.cut; save(); render(); toast('נרשם: הוחזרו ללקוח '+money(gg)); } return; }   /* and if that point is supplied after all, it asks for its own */
+  if(ds.paykeep && byId(ds.paykeep)){ var kp=(byId(ds.paykeep).result||{}).payment; if(kp && kp.cut){ kp.cut.ok=1; save(); render(); toast('נרשם בדוח כעודף של הלקוח'); } return; }
+  if(ds.payowe && byId(ds.payowe)){ var ow=byId(ds.payowe).result; if(ow && ow.payment){ delete ow.payment.lost; delete ow.paidWith; save(); render(); toast('נשאר חוב: '+byId(ds.payowe).name); } return; }
   if(ds.reopen) metricsAdd({stop:ds.reopen, reopen:1});
   if(ds.reopen && byId(ds.reopen) && byId(ds.reopen).freeDn){ var fr=byId(ds.reopen);
     if(fr.dn){ toast('התעודה כבר הופקה. לביטול — דרך המשרד.'); return; }
@@ -5150,7 +5266,7 @@ document.addEventListener('click',function(ev){
   if(t.id==='copyCount'){ var cm=draft && draft.savedMsg; if(!cm) return;
     try{ navigator.clipboard.writeText(cm).then(function(){ toast('הועתק — הדבק בקבוצה'); }, function(){ toast('ההעתקה נחסמה. השתמש ב״שלח לקבוצת הנהגים״.'); }); }catch(e){ toast('ההעתקה נחסמה. השתמש ב״שלח לקבוצת הנהגים״.'); }
     return; }
-  if(t.id==='confirmDeliver'){ confirmDeliver(); return; }
+  if(t.id==='confirmDeliver'){ deliverNow(t); return; }
   if(t.id==='confirmFail'){ confirmFail(); return; }
   if(t.id==='confirmSafety'){ confirmSafety(); return; }
   if(t.id==='confirmHot'){ confirmHot(); return; }
