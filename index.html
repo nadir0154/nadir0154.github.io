@@ -1173,6 +1173,10 @@ function paidRefresh(src, fresh){
   return n;
 }
 /* money was already taken at this point */
+/* cash or a cheque that is in his hands, for the order itself */
+function tookHand(x){ var p=x.status==='delivered' && (x.result||{}).payment; return !!(p && !p.top && (p.method==='cash' || p.method==='cheque') && p.amount>0); }
+/* the office wrote "paid" on an order that he had closed with nothing, or something else, in his hands: said beside how he closed it */
+function paidAfter(s){ var p=s.status==='delivered' && (s.result||{}).payment; return !!(s.officePaid && p && (!p.top || s.officePaid.late) && !/^(prepaid|none)$/.test(p.method)); }
 function tookMoney(x){ return x.status!=='pending' && !!(x.result && x.result.payment) && ['cash','cheque','bank','office'].indexOf(x.result.payment.method)>=0; }
 /* the open points split off this order — and off its split points, at any depth (Jarvis, #486) — not a hot order, not a task */
 function splitKids(s){ var out=[], seen={}, q=[s.id];
@@ -2312,12 +2316,17 @@ function officeWord(e){ var msgs=[];
       /* done here already, and only the "received" did not get through: it is said again, and nothing is done twice (#843) */
       var did=hit.some(function(x){ return (x.eds||[]).indexOf(e.id)>=0; }); if(did) return msgs; hit.forEach(function(x){ x.eds=(x.eds||[]).concat(e.id).slice(-30); });
       var open=hit.filter(function(x){ return x.status==='pending'; }), s=open[0]||hit[0];
+      /* תום-לי 27/12 (fb-c86fc261): the office may write on an order that he has closed already. The message at the bottom is gone in a moment and the order is not before him any more: it stays in a card until he saw it */
+      var wrote=function(t,k){ s.wrote=(s.wrote||[]).concat({t:t, by:who, k:k}); };
       var at=new Date(e.at||Date.now()).toLocaleTimeString('he-IL',{hour:'2-digit',minute:'2-digit'}), who=(e.by||'המשרד')+' '+at;
-      if(e.paid){ var op={a:e.paid.a||0, how:e.paid.how||'', by:who}, took=hit.some(tookMoney);
+      if(e.paid){ var op={a:e.paid.a||0, how:e.paid.how||'', by:who}, took=hit.some(tookMoney); if(!open.length) op.late=1;   /* written after he closed it: also for what he added on the spot */
         hit.forEach(function(x){ x.officePaid=op; if(x.status==='pending'){ x.paidFlag=true; if(took) x.paidCheck=true; } }); splitPays();   /* the split's other points too (Jarvis, #476) */
         if(open.length) msgs.push('💳 '+s.name+' — שולם במשרד, לא גובים'+(took?'. ⚠ בנקודה שכבר סופקה נגבה כסף, לבדוק שלא גובים פעמיים':''));
-        else msgs.push(hit.some(function(x){ return x.status==='delivered'; }) ? '⚠ '+s.name+' — המשרד רשם ששולם במשרד, אבל כבר סגרת את העצירה. לבדוק עם המשרד שלא נגבה פעמיים.' : '💳 '+s.name+' — שולם במשרד'); }
-      if(e.note){ var word=e.note+(e.qty && open.length>1?' (פעם אחת לכל ההזמנה, לא בכל נקודה)':''); (open.length?open:[s]).forEach(function(x){ x.note=(x.note?x.note+' · ':'')+'משרד ('+who+'): '+word; }); msgs.push('📝 '+s.name+': '+e.note); }
+        /* closed: only cash or a cheque that he took is a second payment. A card through the office is the office's own, and what was left to pay there was paid there */
+        else if(hit.some(function(x){ return tookHand(x); })){ msgs.push('⚠ '+s.name+' — המשרד רשם ששולם במשרד, אבל כבר סגרת את העצירה. לבדוק עם המשרד שלא נגבה פעמיים.');
+          wrote('⚠ שולם במשרד'+(op.a?' '+money(op.a):'')+(op.how?' ('+op.how+')':'')+', ואצלך רשום שקיבלת '+hit.filter(tookHand).map(function(x){ var p=x.result.payment; return money(p.amount)+(p.method==='cash'?' במזומן':' בצ׳ק'); }).join(' ועוד ')+'. לבדוק עם המשרד שלא נגבה פעמיים.', 'paid'); }
+        else { msgs.push('💳 '+s.name+' — שולם במשרד'); if(!hit.some(function(x){ return x.status==='delivered'; })) wrote('💳 שולם במשרד'+(op.a?' '+money(op.a):'')+(op.how?' ('+op.how+')':'')+', וההזמנה רשומה אצלך כ״לא סופקה״.', 'paid'); } }   /* paid for, and nobody brought it yet */
+      if(e.note){ var word=e.note+(e.qty && open.length>1?' (פעם אחת לכל ההזמנה, לא בכל נקודה)':''); (open.length?open:[s]).forEach(function(x){ x.note=(x.note?x.note+' · ':'')+'משרד ('+who+'): '+word; }); msgs.push('📝 '+s.name+': '+e.note); if(!open.length) wrote(e.note); }
       if(e.cancel && open.length){ open.forEach(function(x){ x.status='failed'; x.items.forEach(function(i){ i.actual=0; });
         x.result={reason:'בוטל במשרד', text:e.cancel+' ('+who+')', at:Date.now(), empties:{1:0,2:0}}; }); splitPays(); msgs.push('✕ '+s.name+' — בוטל במשרד'+(hit.some(function(x){ return x.status==='delivered'; })?' (מה שעוד לא סופק)':'')); }
   return msgs; }
@@ -2508,12 +2517,13 @@ async function openInboxMsg(id){
   closeSheet(); bot.ackId=id; officeIn={blob:blob, text:m.text||'', rem:m.rem||''}; openSheet('office');
 }
 async function pairAdmin(){
-  var inp=document.getElementById('adminCode'), err=document.getElementById('pairErr'), code=inp?inp.value:''; if(!code) return;
-  try{ var r=await botFetch('/api/pair/admin',{method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({code:code, driver:(document.getElementById('pairDriver')||{}).value||''})});
+  var inp=document.getElementById('adminCode'), err=document.getElementById('pairErr'), code=inp?inp.value:'', who=(document.getElementById('pairDriver')||{}).value||''; if(!code) return;
+  if(!who){ err.hidden=false; err.textContent='לבחור למעלה מי הנהג בטלפון הזה.'; return; }
+  try{ var r=await botFetch('/api/pair/admin',{method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({code:code, driver:who})});
     if(inp) inp.value='';
-    if(r.ok){ var pj=await r.json().catch(function(){ return {}; }); if(pj.driver) setDriverKey(pj.driver); bot.name=pj.name||bot.name||'';
+    if(r.ok){ var pj=await r.json().catch(function(){ return {}; }); if(pj.driver) setDriverKey(pj.driver); lsSet('gazgal-bot-name', bot.name=pj.name||bot.name||'');
       setBotStatus('active'); closeSheet(); render(); toast('✓ מחובר — '+(pj.name||'לבוט המשרד')); startPolling(); return; }
-    err.hidden=false; err.textContent = r.status===429 ? 'יותר מדי ניסיונות — נסה שוב בעוד שעה' : 'הקוד לא נכון';
+    err.hidden=false; err.textContent = r.status===429 ? 'יותר מדי ניסיונות — נסה שוב בעוד שעה' : r.status===400 ? 'השם שנבחר כבר לא ברשימת הנהגים. לסגור, ולפתוח שוב את ״חבר את הטלפון לבוט״.' : 'הקוד לא נכון';
   }catch(e){ err.hidden=false; err.textContent='אין חיבור לשרת'; }
 }
 async function pairStart(){
@@ -2523,9 +2533,12 @@ async function pairStart(){
     var j=await r.json();
     if(j.status==='active'){ setBotStatus('active'); closeSheet(); render(); toast('✓ מחובר לבוט המשרד'); startPolling(); return; }
     if(!j.code) throw new Error('no code');
+    /* #905: the drivers from the server. They were three names written here, and the first of them stood chosen: whoever did not touch the list was connected as נדיר, over his day */
+    var D=(await (await limited(BOT_API+'/api/pair/drivers',{},25000)).json()).drivers; if(!D) throw new Error('no list');
+    if(!D.length){ closeSheet(); toast('השרת ענה, אבל אין נהגים מוגדרים בחברה הזאת. לפנות למי שמנהל את המערכת.', 8000); return; }
     setBotStatus('pending'); draft={pairCode:j.code, bot:j.bot};
     var box=document.getElementById('pairBox'); if(box) box.innerHTML=
-      '<div class="field"><label for="pairDriver">הנהג בטלפון הזה</label><select class="inp" id="pairDriver"><option value="nadir">נדיר</option><option value="eyal">אייל</option><option value="yoram">יורם</option></select></div>'+
+      '<div class="field"><label for="pairDriver">הנהג בטלפון הזה</label><select class="inp" id="pairDriver"><option value="">לבחור מהרשימה</option>'+D.map(function(d){ return '<option value="'+esc(d.key)+'">'+esc(d.name)+(d.with?' (עם '+esc(d.with)+')':'')+'</option>'; }).join('')+'</select></div>'+
       '<div class="field"><label for="adminCode">קוד מנהל</label><input class="inp" id="adminCode" type="password" autocomplete="off">'+
       '<button class="btn btn-ok btn-sm" type="button" id="pairAdmin">חבר</button><p class="err" id="pairErr" hidden></p></div>'+
       (j.bot ? '<p class="hint" style="margin-top:8px">או בלי קוד: שלח לבוט בוואטסאפ, מהמספר שלך, <b class="num">חבר '+esc(j.code)+'</b> — '+
@@ -2533,7 +2546,7 @@ async function pairStart(){
       '<p class="hint" id="pairWait">מחכה לחיבור…</p>';
     for(var i=0;i<200;i++){ await sleep(3000); if(!document.getElementById('pairBox')) return;
       var s=await (await botFetch('/api/pair')).json().catch(function(){ return {}; });
-      if(s.status==='active'){ if(s.driver) setDriverKey(s.driver); setBotStatus('active'); bot.name=s.name||''; closeSheet(); render(); toast('✓ מחובר לבוט המשרד'); startPolling(); return; } }
+      if(s.status==='active'){ if(s.driver) setDriverKey(s.driver); setBotStatus('active'); lsSet('gazgal-bot-name', bot.name=s.name||''); closeSheet(); render(); toast('✓ מחובר לבוט המשרד'); startPolling(); return; } }
   }catch(e){ toast('אין חיבור לשרת הבוט. בדוק קליטה ונסה שוב.'); }
 }
 function botCard(){
@@ -2802,7 +2815,7 @@ function exitCountCard(){
     '<div class="grid2"><button class="btn btn-accent btn-sm" type="button" data-sheet="count" data-preset="me|יציאה">ספור עכשיו</button><button class="btn btn-ghost btn-sm" type="button" id="skipExitCount">לא היום</button></div></section>';
 }
 function viewRoute(){
-  var c=cur(), p=routePending(), d=done(), out='<main>'+lostCard()+(clockState().state!=='in'?clockCard():'')+exitCountCard()+botCard()+journalChips()+twinCard();   /* on the round: only until he clocked in — the end of the day has it for the clock-out */
+  var c=cur(), p=routePending(), d=done(), out='<main>'+wroteCard()+lostCard()+(clockState().state!=='in'?clockCard():'')+exitCountCard()+botCard()+journalChips()+twinCard();   /* on the round: only until he clocked in — the end of the day has it for the clock-out */
   if(!c){
     out+='<section class="card center"><span class="eyebrow">הסבב הושלם</span><h2 style="font-family:var(--display);font-weight:400;font-size:26px">כל העצירות טופלו</h2>'+
     '<p class="muted" style="margin:0">עבור ל״סוף יום״ לספירה ולדוח הסגירה.</p><button class="btn btn-accent" type="button" data-view="end">לסוף יום</button>'+
@@ -2844,7 +2857,7 @@ function viewRoute(){
     out+='<section><div class="sec"><h3>הושלמו · <span class="muted num">'+d.length+'</span></h3></div><div class="list">'+
     d.slice().reverse().map(function(s){ var r=s.result||{}, py=r.payment;
       var tg = s.status==='delivered'
-        ? '<span class="tag t-ok">סופק'+(py && py.method!=='none' ? ' · '+(py.top?'תוספת: ':'')+esc(PAY[py.method])+(py.method==='prepaid'?'':' '+money(py.amount)) : '')+'</span>'+(r.disc?' <span class="tag t-warn">הנחה</span>':'')+(s.dn?' <span class="tag t-info">🧾 '+dnNo(s.dn.no)+'</span>':'')+(s.docreq?' <span class="tag t-info">📨 '+(s.docreq.sent?'נשלח ללקוח':'ביקש '+esc(s.docreq.what||''))+'</span>':'')
+        ? '<span class="tag t-ok">סופק'+(py && py.method!=='none' ? ' · '+(py.top?'תוספת: ':'')+esc(PAY[py.method])+(py.method==='prepaid'?'':' '+money(py.amount)) : '')+'</span>'+(paidAfter(s)?' <span class="tag t-info">💳 שולם במשרד</span>':'')+(r.disc?' <span class="tag t-warn">הנחה</span>':'')+(s.dn?' <span class="tag t-info">🧾 '+dnNo(s.dn.no)+'</span>':'')+(s.docreq?' <span class="tag t-info">📨 '+(s.docreq.sent?'נשלח ללקוח':'ביקש '+esc(s.docreq.what||''))+'</span>':'')
         : r.handId ? '<span class="tag t-info">🤝 '+esc(r.reason||'')+' · '+esc(handStateText(r))+'</span>'
         : r.cancelled ? '<span class="tag t-warn">בוטל ע״י המשרד</span>' : '<span class="tag t-bad">לא סופק · '+esc(r.reason||'')+'</span>';
       /* 📨 the customer asks for an invoice / a receipt (נדיר 10/12): sent to him when Bashan makes it */
@@ -3093,9 +3106,9 @@ function reportText(R){
 /* FEEDBACK #44: one line per task, for the office */
 function taskLine(s){ var r=s.result||{};
   return 'מטלה — '+s.name+(s.city?' ('+s.city+')':'')+': '+(s.task||'')+(s.fake?' [הזמנה פיקטיבית — לא סופק גז]':'')+' → '+
-    (s.status==='delivered' ? 'בוצע'+(r.done?': '+r.done:'')+(r.payment && r.payment.method!=='none'?' · '+(r.payment.method==='prepaid'?'שולם מראש במשרד':PAY[r.payment.method])+(r.payment.method==='later'||r.payment.method==='prepaid'?'':' '+money(r.payment.amount)):'') :
+    (s.status==='delivered' ? 'בוצע'+(r.done?': '+r.done:'')+(r.payment && r.payment.method!=='none'?' · '+(r.payment.method==='prepaid'?'שולם מראש במשרד':PAY[r.payment.method])+(r.payment.method==='later'||r.payment.method==='prepaid'?'':' '+money(r.payment.amount)):'')+(paidAfter(s)?' · שולם במשרד':'') :
      s.status==='failed' ? 'לא בוצע — '+(r.reason||'')+(r.text?' ('+r.text+')':'') : 'לא טופל'); }
-function namesBy(R,method){ return R.del.filter(function(s){ return s.result.payment.method===method; }).map(function(s){ return s.name; }).join(', '); }
+function namesBy(R,method){ return R.del.filter(function(s){ return s.result.payment.method===method; }).map(function(s){ return s.name+(paidAfter(s)?' (שולם במשרד)':''); }).join(', '); }
 /* a customer handed back cylinders lent to him, so the office must not charge him the deposit */
 function loanText(s){ var ln=s.result.loan||{};
   return 'אספתי '+[1,2].filter(function(k){ return ln[k]; }).map(function(k){ return ln[k]+' מיכלים ריקים של '+(k===1?'12':'48')+' ק״ג'; }).join(' ו־')+
@@ -3171,7 +3184,7 @@ function orderRow(s){
     : '<td class="c" colspan="2"><b>'+(s.status==='failed'?(r.handId?esc(r.reason||''):r.cancelled?'בוטל ע״י המשרד':'לא סופק'):'לא טופל')+'</b></td>';
   var emp = dl ? cell(r.empties[1])+cell(r.empties[2]) : '<td></td><td></td>';
   var how=function(p){ return esc(PAY[p.method])+(p.method==='prepaid'?'':' '+money(p.amount))+(p.method==='cheque' && p.no?' · מס׳ '+esc(p.no):'')+(p.method==='cheque' && p.due?' · '+esc(fmtD(p.due)):''); };
-  var pay = !dl ? '' : py.method==='none' ? esc(noneText(s)) : (py.top?esc(noneText(s))+' · תוספת: ':'')+how(py);
+  var pay = !dl ? '' : py.method==='none' ? esc(noneText(s)) : (py.top?esc(noneText(s))+' · תוספת: ':'')+how(py)+(paidAfter(s)?' · שולם במשרד'+(s.officePaid.a?' '+money(s.officePaid.a):''):'');
   (dl && r.tops || []).forEach(function(p){ pay+='<div>תוספת: '+how(p)+'</div>'; }); (dl && r.more || []).forEach(function(m){ pay+='<div>'+esc(m.at)+': '+how(m.p)+'</div>'; });
   var extra = s.items.filter(function(i){ return i.code!=='1' && i.code!=='2' && (i.qty || (dl && i.actual)); })
     .map(function(i){ return (i.qty?'הוזמן '+i.qty+' ':'')+(dl?'סופק '+(i.actual||0)+' ':'')+itemLabel(i); });
@@ -3402,7 +3415,7 @@ function dnListCard(){ var L=state.stops.filter(function(s){ return s.dn && s.dn
       (s.dn.signed?'✍️ נחתמה':'🏠 בלי חתימה')+' · '+(s.dn.up?'📤 במשרד':s.dn.bad?'⚠ המשרד לא קלט — לשלוח ביד':(bot.status==='active'?'⏳ נשלחת למשרד':'לא מחובר למשרד'))+'</div></div></button>'; }).join('')+'</div></section>'; }
 function viewEnd(){
   var R=report();
-  return '<main><div class="hero"><span class="eyebrow">סוף יום</span><h1>'+(journalNos().length ? 'סגירת '+esc(jrWord(journalNos())) : 'סגירת היום')+'</h1></div>'+lostCard()+clockCard()+backupCard()+dnListCard()+
+  return '<main><div class="hero"><span class="eyebrow">סוף יום</span><h1>'+(journalNos().length ? 'סגירת '+esc(jrWord(journalNos())) : 'סגירת היום')+'</h1></div>'+wroteCard()+lostCard()+clockCard()+backupCard()+dnListCard()+
   (R.openStops.length?'<div class="note">נשארו '+R.openStops.length+' עצירות פתוחות. אפשר לסגור בכל זאת, והן יופיעו בדוח כ״לא טופלו״.</div>':'')+
   prevCard(R)+
   '<section class="card"><div class="sec" style="margin:0"><h3>ספירת סוף יום — המשאית</h3>'+(R.eve?'<span class="tag t-ok num">'+esc(R.eve.time)+'</span>':'')+'</div>'+
@@ -3994,7 +4007,7 @@ function showErr(id,msg){ var e=document.getElementById(id); e.hidden=false; e.t
    and amounts are today's), and only the driver's own input is laid back on top. Photos are not kept — taken again.
    A stop that was closed or changed meanwhile (the office cancelled, another phone, a re-order) is NOT restored, and the
    confirm functions check again before writing — so an interrupted sheet can never write onto a non-pending stop. */
-var APP_VER='3.64', RESUME_LS='gazgal-ui-resume', RESUME_KINDS=['deliver','fail','hot','task','mktask','count','facility','safety','split','fuel','fault','pastecounts','close','order'];
+var APP_VER='3.66', RESUME_LS='gazgal-ui-resume', RESUME_KINDS=['deliver','fail','hot','task','mktask','count','facility','safety','split','fuel','fault','pastecounts','close','order'];
 var STOP_KINDS=['deliver','fail','safety','split'];   /* these write to one stop — restored only while it is still pending */
 var sheetKind='', sheetPreset='', sheetStop='', resumeT=null, sheetDirty=false;
 /* #220 (problems 5, 6): a sheet with something typed in it asks before it is thrown — a tap outside or Android's back; "ביטול"
@@ -4165,6 +4178,11 @@ function splitOver(){ state.stops.forEach(function(c){ var r=c.result||{}, p=r.p
   if(w){ p.amount=w.a; if(w.o==null) delete p.owed; else p.owed=w.o; delete p.cut; } if(!off) return;
   p.cut={off:off, a:p.amount, o:p.owed}; sum=Math.max(0,Math.round(((p.owed==null?p.amount:p.owed)-off)*100)/100);
   if(p.method==='unpaid' || p.method==='later'){ p.amount=sum; if(p.owed!=null) p.owed=sum; } else p.owed=sum; }); }
+/* 📝 what the office wrote on an order after he had closed it: here until he saw it, and it stays in the day's report */
+function wroteCard(){ return state.stops.filter(function(x){ return (x.wrote||[]).some(function(w){ return !w.ok; }); }).map(function(x){
+  return '<section class="card" role="status"><h3 style="margin:0">📝 '+esc(x.name)+(x.point?' · '+esc(x.point):'')+' — הודעה מהמשרד</h3><p class="hint" style="margin:0">על הזמנה שכבר סגרת'+(x.result && x.result.at?' ב־<bdi>'+clkHm(x.result.at)+'</bdi>':'')+'.</p>'+
+    x.wrote.filter(function(w){ return !w.ok; }).map(function(w){ return '<div class="note"><b>'+esc(w.t)+'</b><br><span class="muted">'+esc(w.by)+'</span></div>'; }).join('')+
+    '<button class="btn btn-accent btn-sm" type="button" data-wrote="'+esc(x.id)+'" data-upto="'+x.wrote.length+'">✓ ראיתי</button></section>'; }).join(''); }
 /* cash or a cheque for what was not supplied: he gave it back, or it is with him */
 function overCard(){ return state.stops.filter(function(c){ var p=c.status==='delivered' && (c.result||{}).payment; return p && p.cut && !p.cut.ok && (p.method==='cash' || p.method==='cheque') && payGap(c)>0; }).map(function(c){
   var p=c.result.payment, g=money(payGap(c)), x=splitSibs(c)[0]||{};
@@ -4730,7 +4748,7 @@ function reopenStop(r){
   /* a delivery note already issued keeps its number — the report lists it as cancelled */
   if(r && r.dn){ r.dnVoid=(r.dnVoid||[]).concat([r.dn.no]); delete r.dn; delete photos['sig-'+r.id]; }
   if(r){ var was=r.result||{}, p0=was.payment||{}, no=was.reason==='המשרד לא אישר' || !!r.okNo;
-    r.status='pending'; r.result=null; r.items=r.items.filter(function(i){ return i.qty>0; }); delete photos['q-'+r.id]; savePhotos();
+    r.status='pending'; r.result=null; delete r.wrote; r.items=r.items.filter(function(i){ return i.qty>0; }); delete photos['q-'+r.id]; savePhotos();
     /* ↺ is not the office's OK: an order it refused is asked again, and waits for the answer. Why it refused stays in front of him (#839) */
     if(no){ r.needsOk=true; delete r.okFree; r.okNo=(was.reason==='המשרד לא אישר' && was.text)||r.okNo||'בלי סיבה'; r.reqId='rq-'+r.id+'-'+Date.now(); r.reqSent=false; delete r.okBy; }
     /* the office wrote "paid" after he had closed it: open again, it is paid. Money he had written as taken is not dropped in silence */
@@ -5220,6 +5238,7 @@ document.addEventListener('click',function(ev){
   if(ds.paygive && byId(ds.paygive)){ var gv=byId(ds.paygive), gp=gv.result && gv.result.payment, gg=payGap(gv); if(gp && gp.cut && gg>0){ gp.amount=Math.round((gp.amount-gg)*100)/100;
       gv.result.notFor=(gv.result.notFor||[]).concat(splitSibs(gv).filter(function(x){ return x.status==='failed'; }).map(function(x){ return x.id; }));
       var lf=overOf(gv); if(lf) gp.cut={off:lf, a:gp.amount, o:Math.round((gp.owed+lf)*100)/100, ok:1}; else delete gp.cut; save(); render(); toast('נרשם: הוחזרו ללקוח '+money(gg)); } return; }   /* and if that point is supplied after all, it asks for its own */
+  if(ds.wrote && byId(ds.wrote)){ (byId(ds.wrote).wrote||[]).forEach(function(w,i){ if(i<+ds.upto) w.ok=1; });   /* only what was before him: one that came at this very moment waits for its own */ save(); render(); return; }
   if(ds.paykeep && byId(ds.paykeep)){ var kp=(byId(ds.paykeep).result||{}).payment; if(kp && kp.cut){ kp.cut.ok=1; save(); render(); toast('נרשם בדוח כעודף של הלקוח'); } return; }
   if(ds.payowe && byId(ds.payowe)){ var ow=byId(ds.payowe).result; if(ow && ow.payment){ delete ow.payment.lost; delete ow.paidWith; save(); render(); toast('נשאר חוב: '+byId(ds.payowe).name); } return; }
   if(ds.reopen) metricsAdd({stop:ds.reopen, reopen:1});
