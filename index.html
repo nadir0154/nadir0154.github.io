@@ -1273,8 +1273,8 @@ function cin(k,label,val){ return '<input class="cin num" id="c-'+k+'" data-cin=
 function updateCountMsg(){
   var el=document.getElementById('cMsg'); if(!el || !draft) return;
   el.textContent=countMsg({point:draft.point, pointText:draft.pointText, moment:draft.moment, v:draft.v});
-  var lt=document.getElementById('cLate'), n=lateOpen(draft); if(lt){ lt.hidden=!n;
-    lt.textContent=n ? (n===1 ? 'כבר סופקה היום הזמנה אחת' : 'כבר סופקו היום '+n+' הזמנות')+', ולכן הספירה תירשם כפתיחה של הבוקר, והאספקות יירדו ממנה. ספרת את מה שעל המשאית עכשיו? בחר ״ספירה ביניים״ או ״סוף יום״.' : ''; }
+  var lt=document.getElementById('cLate'), n=lateOpen(draft), now=n ? '' : countNow(draft); if(lt){ lt.hidden=!n && !now;
+    lt.textContent=!n ? now : (n===1 ? 'כבר סופקה היום הזמנה אחת' : 'כבר סופקו היום '+n+' הזמנות')+', ולכן הספירה תירשם כפתיחה של הבוקר, והאספקות יירדו ממנה. ספרת את מה שעל המשאית עכשיו? בחר ״ספירה ביניים״ או ״סוף יום״.'; }
 }
 
 /* ================= BB-454 journal import (runs on the phone; the file never leaves it) ================= */
@@ -3105,10 +3105,28 @@ function inboxBtn(){
    מהמלאי שלו". The count the day opens with is the first "יציאה" of my truck; with none, its first "כניסה" (not one that follows a truck swap:
    that is the new truck's). Typed after deliveries were closed, its numbers are the morning's: it stands just before the first delivery — here
    and in the report alike, so the two cannot disagree. A count of what is on the truck NOW is "ספירה ביניים" or "סוף יום", and the sheet says so. */
+/* נדיר 29/12 (#962): "אחרי שאני לוחץ על סוף יום ומזין ספירות, אם אני פותח הזמנה מחדש וסוגר אותה שוב כדי לוודא שהיא נסגרה כמו שצריך, אז היא עוד פעם
+   מורידה לי את הספירות מהמלאי שלי". A count says what was on the truck at its moment: the cylinders of every order that stood closed as supplied then were off
+   it already. Such an order that is opened again and closed again after the count — to fix the payment, to make sure — is an edit of what is written, and nothing
+   leaves the truck a second time; with another quantity too: the count is what was seen, and the report of the evening reckons with what is written now. So an
+   order is not asked when it was last closed, but whether it stood supplied at that moment: gave keeps the times at which it was closed as supplied and opened
+   again ([from, till): reopenStop writes them). An order that was open at the count — one that was closed by mistake before it and opened again, too — comes
+   off when it is supplied. */
+function gaveBy(x,t){ var r=x.result; return (x.status==='delivered' && !!r && r.at<=t) || (x.gave||[]).some(function(g){ return g[0]<=t && t<g[1]; }); }
+/* when an order that is supplied now was first closed so */
+function gaveFirst(x){ var r=x.result, a=(x.status==='delivered' && r && r.at) || 0; if(a) (x.gave||[]).forEach(function(g){ if(g[0] && g[0]<a) a=g[0]; }); return a; }
+/* what a count of my truck that is typed now will be, where he may think otherwise (the same day: the morning's numbers were typed again as "יציאה" after the
+   "סוף יום" of the day — they became what the truck holds, and tomorrow's "יתרות מיום קודם"). The sheet says it and stops nobody: a truck that was loaded again does
+   leave with a second "יציאה" */
+function countNow(d){ if(!d || d.point!==ME()) return '';
+  var O=d.moment==='יציאה' ? firstCount(ME(),'יציאה') : null, ev=d.moment==='סוף יום' ? null : lastCount(ME(),'סוף יום'), L=[];
+  if(O) L.push('פתיחת היום נשארת ספירת היציאה מ־'+O.time+'. הספירה הזאת תירשם בתור מה שעל המשאית עכשיו.');
+  if(ev) L.push('כבר נספרה היום ספירת ״סוף יום״ ב־'+ev.time+', והספירה הזאת תעבור למחר במקומה. לתיקון ספירת סוף היום בחר ״סוף יום״.');
+  return L.join(' '); }
 function swapBefore(c){ return (state.facility||[]).some(function(f){ return f.swap && f.newV && idMs(f)<idMs(c); }); }   /* after a truck swap a count is the new truck's, as it stands */
 function openCount(){ var o=firstCount(ME(),'יציאה'); if(o) return o; var e=firstCount(ME(),'כניסה'); return e && !swapBefore(e) ? e : null; }
 function openAt(c){ if(swapBefore(c)) return idMs(c);
-  var f=state.stops.reduce(function(m,s){ var a=s.status==='delivered' && s.result && s.result.at; return a && (!m || a<m) ? a : m; }, 0); return f && f<=idMs(c) ? f-1 : idMs(c); }
+  var f=state.stops.reduce(function(m,s){ var a=gaveFirst(s); return a && (!m || a<m) ? a : m; }, 0); return f && f<=idMs(c) ? f-1 : idMs(c); }
 /* how many were already supplied, when what is being typed now will be the opening of the day (0: it is not, or nothing was) */
 function lateOpen(d){ if(!d || d.point!==ME() || (state.facility||[]).some(function(f){ return f.swap && f.newV; })) return 0;
   var will=d.moment==='יציאה' ? !firstCount(ME(),'יציאה') : d.moment==='כניסה' ? !openCount() : false;
@@ -3125,7 +3143,7 @@ function truckNow(){
   if(!last){ var ex=report().exp; return ex ? {v:ex, from:'מהיתרות של אתמול', n:done().filter(function(x){ return x.status==='delivered'; }).length} : null; }
   var t=cAt(last), v={gm:last.v.gm||0, km:last.v.km||0, gr:last.v.gr||0, kr:last.v.kr||0}, n=0;
   (state.facility||[]).forEach(function(f){ if(idMs(f)>t){ var d=moveOf(f); CF.forEach(function(x){ v[x.k]+=d[x.k]; }); } });
-  state.stops.forEach(function(x){ var r=x.result; if(x.status!=='delivered' || !r || !(r.at>t)) return; n++;
+  state.stops.forEach(function(x){ var r=x.result; if(x.status!=='delivered' || !r || !(r.at>t) || gaveBy(x,t)) return; n++;   /* gaveBy: it stood supplied when that was counted (#962) */
     v.km-=qtyOf(x,'1',true); v.gm-=qtyOf(x,'2',true);
     v.kr+=(r.empties[1]||0)+((r.loan||{})[1]||0); v.gr+=(r.empties[2]||0)+((r.loan||{})[2]||0); });
   var late=last===O && oT<idMs(O);
@@ -3567,7 +3585,7 @@ function report(){
   var byTruck=!!state.truck && !!open;
   var fac=state.facility||[], openT=open ? openAt(open) : 0, base = byTruck ? {v:open.v, t:openT} : prev ? {v:prev.v, t:0} : open ? {v:open.v, t:openT} : null;
   var mm = byTruck && prev ? truckMove(prev.v, open.v) : null;
-  var firstAt=state.stops.reduce(function(m,s){ var a=s.result && s.result.at; return a && (!m || a<m) ? a : m; }, 0);
+  var firstAt=state.stops.reduce(function(m,s){ var a=s.result && (gaveFirst(s) || s.result.at); return a && (!m || a<m) ? a : m; }, 0);
   var early={gm:0,km:0,gr:0,kr:0}, later={gm:0,km:0,gr:0,kr:0};
   fac.forEach(function(f){ if(base && idMs(f)<base.t) return; var d=moveOf(f), into=(!firstAt || idMs(f)<firstAt) ? early : later; CF.forEach(function(x){ into[x.k]+=d[x.k]; }); });
   var opening = base ? {gm:(base.v.gm||0)+early.gm, km:(base.v.km||0)+early.km, gr:(base.v.gr||0)+early.gr, kr:(base.v.kr||0)+early.kr} : null;
@@ -3580,7 +3598,7 @@ function report(){
     var cp=function(v){ return {gm:(v||{}).gm||0, km:(v||{}).km||0, gr:(v||{}).gr||0, kr:(v||{}).kr||0}; };
     var run=function(seg, toT){ var v=cp(seg.v);
       fac.forEach(function(f){ var ft=idMs(f); if((f.swap && f.newV) || ft<=seg.t || ft>=toT || (seg.first && (!firstAt || ft<firstAt))) return; var d=moveOf(f); CF.forEach(function(x){ v[x.k]+=d[x.k]; }); });
-      state.stops.forEach(function(x){ var r=x.result; if(x.status!=='delivered' || !r || !r.at || r.at<seg.dt || r.at>=toT) return;
+      state.stops.forEach(function(x){ var r=x.result; if(x.status!=='delivered' || !r || !r.at || gaveBy(x,seg.dt-1) || !gaveBy(x,toT-1)) return;   /* on the truck that it left with, also when it was opened again after the swap (#962) */
         v.km-=qtyOf(x,'1',true); v.gm-=qtyOf(x,'2',true); v.kr+=((r.empties||{})[1]||0)+((r.loan||{})[1]||0); v.gr+=((r.empties||{})[2]||0)+((r.loan||{})[2]||0); });
       return v; };
     var o0=cp(base.v); fac.forEach(function(f){ var ft=idMs(f); if((f.swap && f.newV) || ft<base.t) return; if(!firstAt || ft<firstAt){ var d=moveOf(f); CF.forEach(function(x){ o0[x.k]+=d[x.k]; }); } });
@@ -4617,7 +4635,7 @@ function showErr(id,msg){ var e=document.getElementById(id); e.hidden=false; e.t
    and amounts are today's), and only the driver's own input is laid back on top. Photos are not kept — taken again.
    A stop that was closed or changed meanwhile (the office cancelled, another phone, a re-order) is NOT restored, and the
    confirm functions check again before writing — so an interrupted sheet can never write onto a non-pending stop. */
-var APP_VER='3.72', RESUME_LS='gazgal-ui-resume', RESUME_KINDS=['deliver','fail','hot','task','mktask','count','facility','safety','split','fuel','fault','pastecounts','close','order','leak'];
+var APP_VER='3.73', RESUME_LS='gazgal-ui-resume', RESUME_KINDS=['deliver','fail','hot','task','mktask','count','facility','safety','split','fuel','fault','pastecounts','close','order','leak'];
 var STOP_KINDS=['deliver','fail','safety','split'];   /* these write to one stop — restored only while it is still pending */
 var sheetKind='', sheetPreset='', sheetStop='', resumeT=null, sheetDirty=false;
 /* #220 (problems 5, 6): a sheet with something typed in it asks before it is thrown — a tap outside or Android's back; "ביטול"
@@ -4848,7 +4866,7 @@ function applySplit(){
   s.items.forEach(function(i){ var m=Math.min(i.qty||0, left[i.code]||0); if(m){ left[i.code]-=m; part.push({code:i.code, desc:i.desc, price:i.price, qty:m}); i.qty-=m; } });
   s.items=s.items.filter(function(i){ return i.qty>0; });
   var n=JSON.parse(JSON.stringify(s)); n.id=s.id+'-2'; n.orderNo=s.orderNo||(s.hot?'':s.id); n.splitOf=s.id; n.items=part; n.point=n2; n.status='pending'; n.result=null;
-  ['pt','geoHow','gs','gid','ak','form0','again','dn','dnMore','dnVoid','twice','chk'].forEach(function(k){ delete n[k]; });   /* a delivery note stays with the order, and is not on both of its points */
+  ['pt','geoHow','gs','gid','ak','form0','again','gave','dn','dnMore','dnVoid','twice','chk'].forEach(function(k){ delete n[k]; });   /* a delivery note stays with the order, and is not on both of its points. gave (#962): what goes to the new point is on the truck until it is supplied there */
   n.discGross = g0 ? Math.round((s.discGross||0)*gross(part,false)/g0*100)/100 : 0; s.discGross=Math.round(((s.discGross||0)-n.discGross)*100)/100;
   if(!s.orderNo && !s.hot) s.orderNo=s.id;
   s.point=n1;
@@ -5440,6 +5458,7 @@ function reopenStop(r){
   if(r && r.status==='delivered' && r.backs && !r.handTwice && !splitSibs(r).some(function(x){ return x.status==='delivered'; })) r.backs.forEach(function(b){ taskAck(b.id,'mine',''); });   /* #903: not supplied here after all */
   /* a delivery note already issued keeps its number — the report lists it as cancelled */
   if(r){ dnOff(r); delete r.twice; var was=r.result||{}, p0=was.payment||{}, no=was.reason==='המשרד לא אישר' || !!r.okNo;
+    if(r.status==='delivered' && was.at) r.gave=(r.gave||[]).concat([[was.at, Date.now()]]).slice(-20);   /* #962: from when till when it stood supplied — a count of that time saw the truck without it (gaveBy) */
     r.status='pending'; r.result=null; r.again=1; if(plWait && plWait.id===r.id) plSet(null); delete r.wrote; r.items=r.items.filter(function(i){ return i.qty>0; }); delete photos['q-'+r.id]; savePhotos();   /* again: what is saved from now on is an edit — its place says nothing (atDoor) */
     /* ↺ is not the office's OK: an order it refused is asked again, and waits for the answer. Why it refused stays in front of him (#839) */
     if(no){ r.needsOk=true; delete r.okFree; r.okNo=(was.reason==='המשרד לא אישר' && was.text)||r.okNo||'בלי סיבה'; r.reqId='rq-'+r.id+'-'+Date.now(); r.reqSent=false; delete r.okBy; }
