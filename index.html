@@ -748,10 +748,14 @@ function mode(s){
   if(s.type==='אשראי') return 'credit';
   if(s.type==='הוראת קבע') return 'standing';
   if(s.paidFlag) return 'paid';
-  if(/שולם/.test(s.note||'')) return 'verify';
+  if(saysPaid(s.note)) return 'verify';
   if(s.type==='באספקה') return 'collect';
   return 'verify';
 }
+/* "שולם" in a remark, and not "לא שולם" / "טרם שולם" (that is money to collect) and not "ישולם" (will be paid) */
+var PAID_NOT=/(^|[^א-ת])(?:[ושכה]{0,2}לא|טרם|ואינו|אינו|אין)(?:\s+(?:עוד|עדיין))?\s+(?:שולמה|שולמו|שולם|שילמה|שילמו|שילם|משולמת|משולם)(?![א-ת])/g;
+function saysPaid(t){ return /(^|[^א-ת])[ושכה]{0,3}(?:שולמה|שולמו|שולם|שילמה|שילמו|שילם|משולמת|משולם(?=\s+(?:מראש|במשרד|באשראי)))(?![א-ת])/.test(String(t||'').replace(PAID_NOT,'$1 ')); }
+function saysUnpaid(t){ return String(t||'').search(PAID_NOT)>=0; }
 function collects(s){ var m=mode(s); return m==='collect' || m==='verify'; }
 /* the whole order came from Bashan without a price (an order for a central system — billed by the meter): nothing to collect in the field */
 function unpriced(s){ return s.kind!=='task' && (s.items||[]).length>0 && s.items.every(function(i){ return !(+i.price); }) && !s.discGross; }
@@ -959,12 +963,35 @@ function plates(){ var T=trucks(); return Object.keys(T).sort(function(a,b){ ret
 function myPlate(){ return state.truck || lsGet('gazgal-my-truck','') || plates()[0] || ''; }
 function truckSave(plate,c){
   plate=plateOk(plate); if(plate.length<5) return;
-  /* #125: a count pasted later (Eyal's morning messages) carries its own time and day, and never replaces a newer state */
-  var T=trucks(), at=c.at||idMs(c)||Date.now(); if(T[plate] && (T[plate].at||0)>at) return;
-  T[plate]={v:c.v, at:at, day:c.day||dayOf(), moment:c.moment, time:c.time, by:c.by||state.driver||'', of:c.of}; lsSet('gazgal-trucks',T);   /* of: put back now, but it is what was true then (delFac) */
+  /* #125: a count pasted later (Eyal's morning messages) carries its own time and day, and never replaces a newer state. A state that was put back (of: after a deletion) is as old
+     as it says, not as its record is: a count of after it replaces it — written now, and saying of when it is, so that it is the newer record on the server too (#962) */
+  var T=trucks(), at=c.at||idMs(c)||Date.now(), of=c.of, was=T[plate];
+  if(was && (was.at||0)>at){ if(!(was.of<(of||at))) return; of=of||at; at=Math.max(Date.now(), was.at+1); }
+  T[plate]={v:c.v, at:at, day:c.day||dayOf(), moment:c.moment, time:c.time, by:c.by||state.driver||'', of:of}; lsSet('gazgal-trucks',T);   /* of: put back now, but it is what was true then (delFac) */
   var d=lsGet('gazgal-trucks-dirty',[]); if(d.indexOf(plate)<0) d.push(plate); lsSet('gazgal-trucks-dirty',d);
   syncTrucks();
 }
+/* #962: a count that is deleted is no more what the truck holds — on this phone, and on the server (tomorrow's "יתרות מיום קודם", and whoever takes this truck next). The truck's
+   own record follows the counts of the day: the last one that is left, as "על המשאית עכשיו" reads them (countAt), or what the truck held before the counts of this day when that
+   is newer, or when none is left (held: every count of my truck carries it since 3.74). A record that is no count of this day — somebody counted the truck after it, a truck
+   swap — is left as it is. What is put back is put back now, and says when it was true (of, as delFac does). */
+function countIs(T,c){ return !!T && !!c && T.moment===c.moment && T.time===c.time && T.day===(c.day||dayOf()) && ['gm','km','gr','kr'].every(function(k){ return ((T.v||{})[k]||0)===((c.v||{})[k]||0); }); }
+function plateCounts(p){ return (state.counts||[]).filter(function(y){ return idMs(y) && plateOk(y.plate)===p; }); }   /* the counts of the day of one truck (a count has a plate when it is of the truck that he drives) */
+/* what the truck held before the counts of this day, for a count that is typed now: the record as it is — and when that is a count of this day, what that one remembers */
+function truckHeld(p){ var T=trucks()[p], own=T && plateCounts(p).filter(function(y){ return countIs(T,y); })[0];
+  return !T ? null : own ? own.held||null : {v:T.v, at:T.at, of:T.of, day:T.day, moment:T.moment, time:T.time, by:T.by}; }
+function truckPut(plate,s){ truckSave(plate, {at:Date.now(), of:s.of||s.at, v:s.v, day:s.day, moment:s.moment, time:s.time, by:s.by}); }
+/* gone: the count that was deleted just now. → what "↶ בטל" has to put back, and over what (nothing: the record stays as it is) */
+function truckFollow(p,gone){ var T=trucks()[p], cAt=countAt(), L=plateCounts(p).sort(function(a,b){ return cAt(a)-cAt(b); }), n=L[L.length-1], all=L.concat([gone]);
+  if(!all.some(function(y){ return countIs(T,y); })) return null;
+  var to=n ? {of:cAt(n), v:n.v, day:dayOf(), moment:n.moment, time:n.time, by:state.driver||''} : null;
+  all.forEach(function(y){ var h=y.held, t=h ? h.of||h.at||0 : 0; if(h && (!to || t>to.of)) to={of:t, v:h.v, day:h.day, moment:h.moment, time:h.time, by:h.by}; });
+  if(!to || countIs(T,to)) return null; truckPut(p,to); return {p:p, T:T, to:to}; }
+/* a count is deleted at once, and "↶ בטל" puts it back in its place (#174) — and the truck's own record with it, as long as the truck still holds what the deletion put there
+   (whoever wrote it: on a shared day the other phone puts the same state back, too) */
+function delCount(id){ var ci=state.counts.findIndex(function(x){ return x.id===id; }), cx=state.counts[ci]; if(ci<0) return;
+  state.counts.splice(ci,1); var p=plateOk(cx.plate), U=p.length>=5 ? truckFollow(p,cx) : null; save(); render();
+  toastUndo('הספירה נמחקה', function(){ state.counts.splice(Math.min(ci, state.counts.length), 0, cx); if(U && countIs(trucks()[U.p], U.to)) truckPut(U.p,U.T); save(); render(); toast('הספירה הוחזרה'); }); }
 async function syncTrucks(){
   if(typeof bot==='undefined' || !BOT_API || bot.status!=='active') return;
   try{
@@ -2198,17 +2225,20 @@ function offHead(t){ var m=/^\s*כרטיס (\d{1,6})(?!\d)([^\n]*)\n([\s\S]*)$/.
   var p=m[2].split(' · ').map(function(x){ return x.trim(); }).filter(Boolean), o=p.map(function(x){ return (/^הזמנה (\d{4,7})$/.exec(x)||[])[1]; }).filter(Boolean)[0]||'';
   return {card:String(+m[1]), name:p.filter(function(x){ return !/^הזמנה \d/.test(x); })[0]||'', orderNo:o, body:m[3].trim()}; }
 /* the office's line: "אספקה מילוי 2*12 - שולם באשראי 0500000000", "הלקוח דחה את ההזמנה ליום ראשון" … */
-function parseMsg(t){
+/* line: what the clerk chose in the form ("אספקה מילוי 2*12 · לגבות במקום"). The quantities, the payment and "to supply" are read from it alone:
+   her free note ("לא צריך קבלה", "החשבון הקודם שולם") is shown to the driver and changes none of them */
+function parseMsg(t,line){
   t=String(t||'').replace(/@\S+(\s+\S+)?/,' ').replace(/\s+/g,' ').trim();   /* drop the "@Nadir Vaanunu" mention */
   var r={text:t, intent:'add', q:{'1':0,'2':0}, kit:false, pay:'', phones:phonesIn(t), urgent:/דחוף|🚨/.test(t), amg:''};
+  var free=!/^\s*אספקה\s.*\d\s*\*\s*\d/.test(line||''), T=t; if(!free) t=String(line).replace(/\s+/g,' ').trim();
   var re=/(\d+(?:\.\d)?)\s*[*xX×]\s*(\d+(?:\.\d)?)/g, m;
   while((m=re.exec(t))){ var a=m[1], b=m[2], kg = (b==='12'||b==='48') && !(a==='12'||a==='48') ? b : (a==='12'||a==='48') && !(b==='12'||b==='48') ? a : b, n=kg===b?a:b;
     if(kg==='12') r.q['1']+=+n; else if(kg==='48') r.q['2']+=+n; }
   if(!r.q['1'] && !r.q['2']){ var one=t.match(/(\d)\s*(קטנ|גדול)/); if(one) r.q[one[2]==='קטנ'?'1':'2']=+one[1]; }
-  if(/אמגז/.test(t)) r.amg=/2\.5/.test(t)?'2.5':'5';
+  if(/אמגז/.test(T)) r.amg=/2\.5/.test(T)?'2.5':'5';
   r.kit=/קומפלט/.test(t);
-  if(/לקוח אשראי/.test(t)) r.pay='credit'; else if(/שולם|שילם|שילמה/.test(t)) r.pay='paid'; else if(/משלמ|לגבות|מזומן|צ['׳]ק|צ'ק/.test(t)) r.pay='collect'; else if(/אשראי/.test(t)) r.pay='paid';
-  if(/דח(?:[הת]|ו(?!ף))|נדח|בוטל|ביטול|לבטל|לא צריך|לא רוצה/.test(t)) r.intent='cancel';
+  if(/לקוח אשראי/.test(t)) r.pay='credit'; else if(saysPaid(t)) r.pay=saysUnpaid(t)?'':'paid'; else if(saysUnpaid(t)) r.pay='collect'; else if(/משלמ|לגבות|מזומן|צ['׳]ק|צ'ק/.test(t)) r.pay='collect'; else if(/אשראי/.test(t)) r.pay='paid';
+  if(free && /דח(?:[הת]|ו(?!ף))|נדח|בוטל|ביטול|לבטל|לא (?:צריך|צריכה|רוצה)(?!\s+(?:את\s+)?(?:ה?(?:קבלה|חשבונית|תעודה|תעודת|עודף|העתק|התקנה|מדבקה)|להתקשר|לתאם|לחכות|להמתין|לצלצל)(?![א-ת]))/.test(t)) r.intent='cancel';
   else if(!r.q['1'] && !r.q['2'] && !r.amg) r.intent='info';
   return r;
 }
@@ -2236,7 +2266,7 @@ function matchStop(f){
 var officeIn=null;   /* {blob, text} of the message on the screen. A picture is only shown — nothing is read from it */
 async function runOffice(){
   var box=document.getElementById('offBox'), me=officeIn; if(!box || !me) return;
-  var H=offHead(me.text), msg=parseMsg(H?H.body:me.text); msg.rem=me.rem||'';   /* what is written on the order in Bashan: shown and kept as it is, never read for quantities or payment ("2*12", "שולם") */
+  var H=offHead(me.text), msg=parseMsg(H?H.body:me.text, H?H.body.split('\n')[0]:''); msg.rem=me.rem||'';   /* what is written on the order in Bashan: shown and kept as it is, never read for quantities or payment ("2*12", "שולם") */
   var f={phones:msg.phones.slice(), card:H?H.card:((String(me.text||'').match(/(?:כרטיס|לקוח|צרכן)\D{0,3}(\d{3,6})/)||['',''])[1]), name:H?H.name:'', orderNo:H?H.orderNo:''};
   if(f.card && bashanOn()){
     box.innerHTML='<div class="loading" style="padding:20px 0"><div class="spin"></div>מביא את פרטי הלקוח מבש״ן…</div>';
@@ -2961,7 +2991,7 @@ function duoOpen(leave){ state._share={id:duoId('d'), ver:0, seen:{stops:[]}, op
 /* into the round that the other one opened. What is on this phone already goes into it; an empty phone has nothing to say, and the names, the date and the journal of the round stay as they are there */
 function duoJoin(j){ var e; if(state.source==='sample') state=migrate(Object.assign(fresh(), {memory:state.memory, uiFull:state.uiFull, uiFullAt:state.uiFullAt})); e=migrate(fresh()); e.day=state.day; duoNote(); state._share={id:j.id, ver:0, seen:duoPlain(e), op:null}; duoShut(); bot.restore=null; duoTake(j, true); }
 /* the day as the server has it, with what was done here since on top of it. The stop that was here stays the same object: a window that is open and a note on its way hold it */
-function duoTake(j, join){ var S=state._share, D=dsCopy(j.day), was=duoWas(), by=Object.create(null), more, k; duoNote(); more=dsDiff(S.seen, state);
+function duoTake(j, join){ var S=state._share, D=dsCopy(j.day), was=duoWas(), by=Object.create(null), had=(state.counts||[]).slice(), more, k; duoNote(); more=dsDiff(S.seen, state);
   if(join) more=more.filter(function(c){ var v=D[c[1]]; return c[0]!=='t' || c[1]==='firstAt' || c[1]==='phase' || v==null || v==='' || v==='none'; });
   if(more.length) D=dsApply(D, dsCopy(more), bot.mates.me, S.ver, j.ver+1);
   S.op=more.length ? {op:duoId('o'), id:j.id, from:S.ver, ch:dsCopy(more)} : null; S.id=j.id; S.ver=j.ver; S.seen=duoPlain(D); delete S.leave; if(D._men) state._men=D._men;   /* seen: as the server has it. What this phone works out of it by itself (migrate, splitPays) goes up like all the rest */
@@ -2970,6 +3000,7 @@ function duoTake(j, join){ var S=state._share, D=dsCopy(j.day), was=duoWas(), by
   for(k in D) if(dsHas(D,k) && k!=='stops' && !DS_OWN[k] && k.charAt(0)!=='_') state[k]=duoInto(state[k], D[k]);
   state.stops=D.stops.map(function(s){ return by[s.id] ? duoInto(by[s.id], s) : s; }); migrate(state); if(join && !state.dayNote) state.dayNote=(state.dayNotes||{})[bot.mates.me]||'';
   if(state.truck && state.truck!==lsGet('gazgal-my-truck','')){ lsSet('gazgal-my-truck', state.truck); setPointPlate(ME(), state.truck); }   /* the truck of the day: the next count on this phone opens on it */
+  had.forEach(function(c){ var p=plateOk(c.plate); if(p.length>=5 && !(state.counts||[]).some(function(y){ return y.id===c.id; })) truckFollow(p,c); });   /* a count that the other phone deleted is no more what the truck holds, here too (#962) */
   splitPays(); keep(); duoTold(was, join); if(S.op || dsDiff(S.seen, state).length) duoLater(300); }
 function duoInto(a,b){ var k; if(!a || !b || typeof a!=='object' || typeof b!=='object' || Array.isArray(a) || Array.isArray(b)) return a!=null && dsEq(a,b) ? a : b;
   for(k in a) if(dsHas(a,k) && !dsHas(b,k)) delete a[k]; for(k in b) if(dsHas(b,k)) a[k]=duoInto(a[k],b[k]); return a; }
@@ -3113,8 +3144,8 @@ function inboxBtn(){
    again ([from, till): reopenStop writes them). An order that was open at the count — one that was closed by mistake before it and opened again, too — comes
    off when it is supplied. */
 function gaveBy(x,t){ var r=x.result; return (x.status==='delivered' && !!r && r.at<=t) || (x.gave||[]).some(function(g){ return g[0]<=t && t<g[1]; }); }
-/* when an order that is supplied now was first closed so */
-function gaveFirst(x){ var r=x.result, a=(x.status==='delivered' && r && r.at) || 0; if(a) (x.gave||[]).forEach(function(g){ if(g[0] && g[0]<a) a=g[0]; }); return a; }
+/* when an order was first closed as supplied (0: never) — also one that was opened again after it and is open now, or written as not supplied (Jarvis, #964) */
+function gaveFirst(x){ var r=x.result, a=(x.status==='delivered' && r && r.at) || 0; (x.gave||[]).forEach(function(g){ if(g[0] && (!a || g[0]<a)) a=g[0]; }); return a; }
 /* what a count of my truck that is typed now will be, where he may think otherwise (the same day: the morning's numbers were typed again as "יציאה" after the
    "סוף יום" of the day — they became what the truck holds, and tomorrow's "יתרות מיום קודם"). The sheet says it and stops nobody: a truck that was loaded again does
    leave with a second "יציאה" */
@@ -3125,17 +3156,22 @@ function countNow(d){ if(!d || d.point!==ME()) return '';
   return L.join(' '); }
 function swapBefore(c){ return (state.facility||[]).some(function(f){ return f.swap && f.newV && idMs(f)<idMs(c); }); }   /* after a truck swap a count is the new truck's, as it stands */
 function openCount(){ var o=firstCount(ME(),'יציאה'); if(o) return o; var e=firstCount(ME(),'כניסה'); return e && !swapBefore(e) ? e : null; }
-function openAt(c){ if(swapBefore(c)) return idMs(c);
-  var f=state.stops.reduce(function(m,s){ var a=gaveFirst(s); return a && (!m || a<m) ? a : m; }, 0); return f && f<=idMs(c) ? f-1 : idMs(c); }
+/* the opening that was typed late stands before the first supply of the day (נדיר 28/12, #940). It is one typed late when an order stood supplied as it was typed: what the
+   sheet said then (lateOpen), read again out of gave (#962). 3.73 asked whether an order that is supplied now was ever closed so before the count — and an order that was
+   closed by mistake and opened again before the count was typed made a count that was typed in time a late one, the day that order was supplied. It stands before the first
+   time that any order was closed as supplied: the one that is being corrected just now, too */
+function openAt(c){ var t=idMs(c); if(swapBefore(c) || !state.stops.some(function(s){ return gaveBy(s,t); })) return t;
+  var f=state.stops.reduce(function(m,s){ var a=gaveFirst(s); return a && (!m || a<m) ? a : m; }, 0); return f && f<=t ? f-1 : t; }
 /* how many were already supplied, when what is being typed now will be the opening of the day (0: it is not, or nothing was) */
 function lateOpen(d){ if(!d || d.point!==ME() || (state.facility||[]).some(function(f){ return f.swap && f.newV; })) return 0;
   var will=d.moment==='יציאה' ? !firstCount(ME(),'יציאה') : d.moment==='כניסה' ? !openCount() : false;
   return will ? state.stops.filter(function(s){ return s.status==='delivered'; }).length : 0; }
 function openWord(R){ return R.open && R.open.moment==='כניסה' ? 'הכניסה' : 'היציאה'; }
+/* when a count of my truck stands in the day. A "כניסה" typed before the opening "יציאה" is, by its name, before it — also when both were typed late */
+function countAt(){ var O=openCount(), oT=O ? openAt(O) : 0; return function(c){ return c===O ? oT : O && c.moment==='כניסה' && idMs(c)<idMs(O) ? Math.min(idMs(c), oT) : idMs(c); }; }
 function truckNow(){
   var O=openCount(), oT=O ? openAt(O) : 0;
-  /* a "כניסה" typed before the opening "יציאה" is, by its name, before it — also when both were typed late */
-  var cAt=function(c){ return c===O ? oT : O && c.moment==='כניסה' && idMs(c)<idMs(O) ? Math.min(idMs(c), oT) : idMs(c); };
+  var cAt=countAt();
   var mine=state.counts.filter(function(c){ return c.point===ME() && idMs(c); }).sort(function(a,b){ return cAt(a)-cAt(b); }), last=mine[mine.length-1];
   /* #125: after a truck swap the truck is the new one — it starts from what the swap sheet says it had */
   var sws=(state.facility||[]).filter(function(f){ return f.swap && f.newV; }), lsw=sws[sws.length-1];
@@ -3180,7 +3216,7 @@ function badgePay(s){
   if(noCharge(s)) return '<div class="collect c-credit"><span>'+(s.amtBy?'✏️ הוקלד סכום 0':'📋 בלי מחיר מבש״ן<small>המשרד מחייב</small>')+'</span><span>ללא חיוב</span></div>';
   if(allOff(s)) return '<div class="collect c-credit"><span>🏷️ הנחה מלאה<small>לפי בש״ן</small></span><span>לא גובים</span></div>';
   if(md==='collect') return '<div class="collect c-collect"><span>לגבות</span><span class="big num">'+amt+'</span></div>';
-  if(md==='verify') return '<div class="collect c-verify"><span>לגבות?<small>'+(s.paidFlag?'':/שולם/.test(s.note||'')?'בהערה כתוב ״שולם״ — לוודא עם הלקוח':'לא מסומן כשולם — לוודא')+'</small></span><span class="big num">'+amt+'</span></div>';
+  if(md==='verify') return '<div class="collect c-verify"><span>לגבות?<small>'+(s.paidFlag?'':saysPaid(s.note)?'בהערה כתוב ״שולם״ — לוודא עם הלקוח':'לא מסומן כשולם — לוודא')+'</small></span><span class="big num">'+amt+'</span></div>';
   if(md==='paid') return (s.paidCheck?'<p class="hint" style="color:var(--bad);font-weight:700;margin:0 0 4px">⚠ בנקודה הראשונה של ההזמנה כבר נגבה כסף — לבדוק שלא גובים פעמיים</p>':'')+'<div class="collect c-paid"><span>'+(s.officePaid?'💳 שולם במשרד'+(s.officePaid.a?' '+money(s.officePaid.a):'')+'<small>'+esc([s.officePaid.how,s.officePaid.by].filter(Boolean).join(' · '))+'</small>':'שולם מראש')+'</span><span>לא גובים</span></div>';
   if(md==='standing') return '<div class="collect c-credit"><span>הוראת קבע</span><span>לא גובים</span></div>';
   return '<div class="collect c-credit"><span>לקוח אשראי</span><span>לא גובים</span></div>';
@@ -3364,7 +3400,7 @@ function viewMorning(){
   '<p class="hint">בוחרים את ה־PDF של ״דוח הזמנות לפי יומן״. הקובץ נקרא בטלפון ולא נשלח לשום מקום. '+(state.source==='none'?'מה שכבר הוספת נשאר בסבב גם אחרי שהיומן נטען.':'יומן ראשון מחליף את הדוגמה; ״הוסף יומן״ מצרף עוד יומן לאותו יום.')+'</p>'+
   pdfHint()+(state.source==='none' ? '<div class="grid2"><button class="btn btn-ghost btn-sm" type="button" data-sheet="hot">+ הזמנה נוספת</button><button class="btn btn-ghost btn-sm" type="button" data-gonow="1">🚚 יוצאים בלי יומן</button></div>' : '')+'</section>'+botCard()+twinCard()+journalsCard()+
   (warn.length?'<section class="card"><div class="sec" style="margin:0"><h3>לבדוק לפני יציאה</h3><span class="tag t-warn num">'+warn.length+'</span></div><div class="list">'+
-    warn.map(function(s){ var why=[]; if(s.block) why.push('⛔ '+s.block.text); if(s.goneBashan && s.status==='pending') why.push('⚠ כבר לא ביומן בבש״ן — לברר עם המשרד'); if(mode(s)==='verify') why.push(/שולם/.test(s.note||'')?'״שולם״ בהערה':'לא מסומן כשולם'); if(s.cityGuess) why.push('אין יישוב ביומן — הונח '+s.city); if(/פיקטיבית/.test(s.note||'')) why.push('הזמנה פיקטיבית');
+    warn.map(function(s){ var why=[]; if(s.block) why.push('⛔ '+s.block.text); if(s.goneBashan && s.status==='pending') why.push('⚠ כבר לא ביומן בבש״ן — לברר עם המשרד'); if(mode(s)==='verify') why.push(saysPaid(s.note)?'״שולם״ בהערה':'לא מסומן כשולם'); if(s.cityGuess) why.push('אין יישוב ביומן — הונח '+s.city); if(/פיקטיבית/.test(s.note||'')) why.push('הזמנה פיקטיבית');
       return '<div class="li" style="box-shadow:none;background:var(--surface-2)"><span class="n num">'+s.row+'</span><div><div class="t">'+esc(s.name)+'</div><div class="s">'+esc(why.join(' · '))+'</div></div><span></span></div>'; }).join('')+
   '</div></section>':'')+
   '<section class="card"><div class="sec" style="margin:0"><h3>ספירת מלאי</h3><span class="muted num">'+state.counts.length+' היום</span></div>'+
@@ -3585,7 +3621,7 @@ function report(){
   var byTruck=!!state.truck && !!open;
   var fac=state.facility||[], openT=open ? openAt(open) : 0, base = byTruck ? {v:open.v, t:openT} : prev ? {v:prev.v, t:0} : open ? {v:open.v, t:openT} : null;
   var mm = byTruck && prev ? truckMove(prev.v, open.v) : null;
-  var firstAt=state.stops.reduce(function(m,s){ var a=s.result && (gaveFirst(s) || s.result.at); return a && (!m || a<m) ? a : m; }, 0);
+  var firstAt=state.stops.reduce(function(m,s){ var a=gaveFirst(s) || (s.result && s.result.at); return a && (!m || a<m) ? a : m; }, 0);
   var early={gm:0,km:0,gr:0,kr:0}, later={gm:0,km:0,gr:0,kr:0};
   fac.forEach(function(f){ if(base && idMs(f)<base.t) return; var d=moveOf(f), into=(!firstAt || idMs(f)<firstAt) ? early : later; CF.forEach(function(x){ into[x.k]+=d[x.k]; }); });
   var opening = base ? {gm:(base.v.gm||0)+early.gm, km:(base.v.km||0)+early.km, gr:(base.v.gr||0)+early.gr, kr:(base.v.kr||0)+early.kr} : null;
@@ -4426,7 +4462,7 @@ function openSheet(kind,preset){
     (asksPay(c) && !payer
       ? '<div class="sum"><span>לגבות</span><span class="big num" id="dAmt">'+money(dAmount(c))+'</span></div>'+
         (draft.extraAmt?'<div class="note">הזמנה מפוצלת: הסכום כולל גם את '+esc(splitSibs(c).filter(function(x){ return x.status==='pending'; }).map(function(x){ return x.point||'הנקודה השנייה'; }).join(', '))+' ('+money(draft.extraAmt)+'). גובים פעם אחת, כאן.</div>':'')+
-        (md==='verify'?'<div class="note">'+(/שולם/.test(c.note||'')?'בהערה כתוב ״שולם״. אם הלקוח כבר שילם — בחר ״שולם מראש״.':'ההזמנה לא מסומנת כשולמה. לוודא עם הלקוח.')+'</div>':'')+
+        (md==='verify'?'<div class="note">'+(saysPaid(c.note)?'בהערה כתוב ״שולם״. אם הלקוח כבר שילם — בחר ״שולם מראש״.':'ההזמנה לא מסומנת כשולמה. לוודא עם הלקוח.')+'</div>':'')+
         /* office feedback מ4: a discount is allowed, but only with its reason — and it is marked for the clerk */
         '<details class="amg"><summary>💸 מחיר כולל הנחה</summary>'+
           '<div class="field"><label for="discPrice" class="lbl">כמה הלקוח משלם אחרי ההנחה (₪, כולל מע״מ)</label><input class="inp num" id="discPrice" inputmode="decimal" autocomplete="off"></div>'+
@@ -4596,7 +4632,7 @@ document.addEventListener('click', function(e){ var t=e.target.closest && e.targ
    One press on the stop: the Worker finds the receipt in Bashan, by its number on the order, and WhatsApp opens on the customer's chat with the office's message and a link to it. He presses send there.
    To the customer's first mobile, never by itself to one that is only in the remarks; another one is in "מספר אחר". An order without a number of a receipt: he is shown what the customer got lately */
 var RC={on:'', pick:null, link:null};
-function rcPaid(s){ return s.kind==='task' ? s.taskPay==='prepaid' : mode(s)==='paid' || !!s.officePaid || ((s.result||{}).payment||{}).method==='prepaid' || /(^|[^י])שולם/.test(s.note||''); }
+function rcPaid(s){ return s.kind==='task' ? s.taskPay==='prepaid' : mode(s)==='paid' || !!s.officePaid || ((s.result||{}).payment||{}).method==='prepaid' || saysPaid(s.note); }
 function rcOk(s){ return bashanOn() && !!bcCustOf(s) && s.custBad!==bcCustOf(s) && rcPaid(s); }
 function rcWord(s){ return RC.on===s.id ? 'מכין את הקבלה…' : s.rcSent ? '🧾 לשלוח שוב' : '🧾 קבלה בוואטסאפ'; }
 function rcBtn(s){ if(!rcOk(s)) return ''; var m=dnMobile(s), r=s.rcSent;
@@ -4635,7 +4671,7 @@ function showErr(id,msg){ var e=document.getElementById(id); e.hidden=false; e.t
    and amounts are today's), and only the driver's own input is laid back on top. Photos are not kept — taken again.
    A stop that was closed or changed meanwhile (the office cancelled, another phone, a re-order) is NOT restored, and the
    confirm functions check again before writing — so an interrupted sheet can never write onto a non-pending stop. */
-var APP_VER='3.73', RESUME_LS='gazgal-ui-resume', RESUME_KINDS=['deliver','fail','hot','task','mktask','count','facility','safety','split','fuel','fault','pastecounts','close','order','leak'];
+var APP_VER='3.74', RESUME_LS='gazgal-ui-resume', RESUME_KINDS=['deliver','fail','hot','task','mktask','count','facility','safety','split','fuel','fault','pastecounts','close','order','leak'];
 var STOP_KINDS=['deliver','fail','safety','split'];   /* these write to one stop — restored only while it is still pending */
 var sheetKind='', sheetPreset='', sheetStop='', resumeT=null, sheetDirty=false;
 /* #220 (problems 5, 6): a sheet with something typed in it asks before it is thrown — a tap outside or Android's back; "ביטול"
@@ -4767,6 +4803,7 @@ function saveCount(){
     else if(!state.truck) state.truck=c.plate;
     var ckm=parseInt(((document.getElementById('cKm')||{}).value||'').replace(/\D/g,''),10)||0;
     if(ckm){ c.km=ckm; fleetQueue('km', c.plate, {km:ckm, moment:c.moment}); } }
+  if(c.point===ME()){ var th=truckHeld(c.plate); if(th) c.held=th; }   /* for the day it is deleted (truckFollow) */
   state.counts.push(c);
   if(c.point===ME()) truckSave(c.plate, openCount()===c && openAt(c)<idMs(c) ? {at:openAt(c), v:c.v, moment:c.moment, time:c.time} : c);
   save(); render();
@@ -5841,10 +5878,7 @@ document.addEventListener('click',function(ev){
     var ix=draft.seq.indexOf(ds.ord); if(ix>=0) draft.seq.splice(ix,1); else draft.seq.push(ds.ord);
     document.querySelectorAll('[data-ord]').forEach(function(b){ var n=draft.seq.indexOf(b.dataset.ord); b.classList.toggle('sel', n>=0); document.getElementById('ordn-'+b.dataset.ord).textContent = n>=0 ? (n+1) : '·'; });
     return; }
-  if(ds.delcount){
-    var ci=state.counts.findIndex(function(x){ return x.id===ds.delcount; }), cx=state.counts[ci]; if(ci<0) return;
-    state.counts.splice(ci,1); save(); render(); toastUndo('הספירה נמחקה', function(){ state.counts.splice(Math.min(ci, state.counts.length), 0, cx); save(); render(); toast('הספירה הוחזרה'); });   /* #174 */
-    return; }
+  if(ds.delcount){ delCount(ds.delcount); return; }
   if(ds.step){
     var k=ds.step, o=document.getElementById('o-'+k), v=Math.max(0,(parseInt(o.textContent,10)||0)+(+ds.d)); o.textContent=v;
     if(k.indexOf('q-')===0){
