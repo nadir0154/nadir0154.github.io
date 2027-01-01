@@ -76,6 +76,9 @@ button{cursor:pointer}
 .topsub .ctx{font:inherit;font-size:14px;font-weight:800;min-height:48px;padding:0 14px;border-radius:999px;border:1px solid rgba(255,255,255,.35);background:transparent;color:inherit;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
 .topsub .ctx.acc{background:var(--accent);border-color:var(--accent);color:var(--accent-ink,#fff)}
 .topsub .ctx.wait{border-color:#ffd166;color:#ffd166}
+.repb{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:10px 16px;font-size:16px;line-height:1.3;background:var(--warn-bg);color:var(--ink);border-bottom:1px solid var(--line)}
+.repb>div{flex:1 1 180px;min-width:0}.repb small{display:block;font-size:14px;color:var(--muted)}.repb .btn{width:auto;min-height:48px}
+.repb.in{background:var(--ok-bg)}.repb.no{background:var(--bad-bg)}
 .topsub .tb2 .cash{margin-inline-start:auto}
 .topbar .cash small{font-family:var(--body);font-size:14px;color:var(--nav-muted);font-weight:600;margin-inline-start:6px}
 .bar{height:6px;border-radius:3px;background:rgba(255,255,255,.14);overflow:hidden}
@@ -128,6 +131,7 @@ h1,h2,h3{margin:0;text-wrap:balance}
 .li .t{font-weight:800;line-height:1.2}
 .li .s{font-size:14px;color:var(--muted)}
 .li .ctl{display:flex;gap:4px}
+.rtb{width:auto;margin-top:6px;padding:4px 12px;font-size:14px;max-width:100%}
 .done-li .ctl{flex-wrap:wrap;justify-content:flex-end;max-width:112px}   /* four buttons: two and two, and the name keeps its place */
 .li.sel{outline:3px solid var(--accent)}
 .li.sel .n{color:var(--accent);font-size:20px}
@@ -1570,7 +1574,9 @@ function bashanOn(){ return !!BOT_API && bot.status==='active' && bot.bashan===t
 async function bashanCheck(){ bot.pairAt=Date.now();
   try{ var r=await botFetch('/api/pair'); if(!r.ok) return; var j=await r.json().catch(function(){ return {}; });
     if(j.name && j.name!==bot.name){ bot.name=j.name; lsSet('gazgal-bot-name', j.name); }
-    var on=j.bashan===true; if(on!==bot.bashan){ bot.bashan=on; lsSet(BSH_LS, on?1:0); redraw(); } if(j.status==='active'){ dnLetter(j); setMates(j); } }catch(e){}
+    var on=j.bashan===true; if(on!==bot.bashan){ bot.bashan=on; lsSet(BSH_LS, on?1:0); redraw(); }
+    var rt=rateWords(j.rate); if(rt!==bot.rate){ bot.rate=rt; lsSet('gazgal-rate-text', rt); redraw(); } rateSync();
+    if(j.status==='active'){ dnLetter(j); setMates(j); } }catch(e){}
 }
 /* paid before the driver comes = an order "בהזמנה" (01) with a receipt number in Bashan. Checked 09/12 on six months of
    orders: every 01 order has a receipt; 'כ' in "שולמה" is set mostly at the journal's closing, after the supply, and appears
@@ -2509,7 +2515,7 @@ async function urgentRoute(id){
 var BOT_API = location.hostname==='localhost' ? 'http://localhost:8787' : 'https://bot.gazgal.com';
 var BOT_KEY_LS='gazgal-bot-key', INBOX_LS='gazgal-inbox';
 var BSH_LS='gazgal-bashan-on';
-var bot={status:'off', inbox:[], polling:null, ackId:null, name:lsGet('gazgal-bot-name',''), bashan:lsGet(BSH_LS,0)===1};
+var bot={status:'off', inbox:[], polling:null, ackId:null, name:lsGet('gazgal-bot-name',''), bashan:lsGet(BSH_LS,0)===1, rate:rateWords(lsGet('gazgal-rate-text',''))};
 try{ bot.inbox=JSON.parse(localStorage.getItem(INBOX_LS)||'[]')||[]; }catch(e){ bot.inbox=[]; }
 try{ bot.status=localStorage.getItem('gazgal-bot-status')||'off'; }catch(e){}
 function botKey(){
@@ -2541,7 +2547,7 @@ async function pollInbox(quiet,force){
     var last=bot.inbox.reduce(function(t,m){ return Math.max(t,m.received||0); },0), asked=Date.now();
     /* two phones on one day (#905): what the other one did with a message is heard too, so those of the last 18 hours are asked for */
     var r=await botFetch('/api/inbox?rem=1'+(last?'&since='+(duoOn() ? Math.min(last-1, asked-18*3600e3) : last-1):''));   /* rem: what is written on the order in Bashan comes apart from the words */
-    if(r.status===401||r.status===403){ setBotStatus('off'); try{ localStorage.removeItem(BC_LS); }catch(e){} render(); return; }   /* disconnected: no customer's card stays on the phone (Jarvis #478) */
+    if(r.status===401||r.status===403){ setBotStatus('off'); try{ localStorage.removeItem(BC_LS); }catch(e){} rateForget(true); render(); return; }   /* disconnected: no customer's card stays on the phone (Jarvis #478) */
     var j=await r.json(), before=newCount(), fresh=0;
     (j.messages||[]).forEach(function(m){ var i=bot.inbox.findIndex(function(x){ return x.id===m.id; });
       if(i<0){ bot.inbox.push(m); if(m.status==='new') fresh++; } else if(!bot.inbox[i].ack && !(bot.inbox[i].ackAt>asked)) Object.assign(bot.inbox[i], {status:m.status, result:m.result}); });
@@ -2552,7 +2558,7 @@ async function pollInbox(quiet,force){
 }
 /* an order that passes between drivers and is still open: asked every minute, and when he comes back to the app (#903) */
 function handAsk(){ if(state.stops.some(function(s){ return s.status==='pending' && (s.handFrom || s.backs && unsure(s)); })) pollTasks(); }
-function startPolling(){ if(bot.polling) clearInterval(bot.polling); if(bot.moreTimer) clearInterval(bot.moreTimer); if(!BOT_API || bot.status!=='active') return; bashanCheck(); duoStart(); pollInbox(true); pollMore(); checkRestore(); sendLive(); syncDn(); bot.polling=setInterval(function(){ if(!document.hidden){ pollInbox(); pollOffice(); handAsk(); } }, 60000);
+function startPolling(){ if(bot.polling) clearInterval(bot.polling); if(bot.moreTimer) clearInterval(bot.moreTimer); if(bot.repTimer) clearInterval(bot.repTimer); if(!BOT_API || bot.status!=='active') return; flushOutbox(true); bot.repTimer=setInterval(repTry, REP_EVERY); bashanCheck(); duoStart(); pollInbox(true); pollMore(); checkRestore(); sendLive(); syncDn(); bot.polling=setInterval(function(){ if(!document.hidden){ pollInbox(); pollOffice(); handAsk(); } }, 60000);
   bot.moreTimer=setInterval(function(){ pollMore(); }, 180000);
   if(bot.liveTimer) clearInterval(bot.liveTimer); bot.liveTimer=setInterval(function(){ if(!document.hidden) sendLive(); }, 120000); }
 
@@ -2680,7 +2686,7 @@ async function pollMore(){
   }catch(e){}
   await pollTasks();
   await pollOffice(); if(!bot.restoreKnown) await checkRestore(); if(bot.backupDirty) await doBackup(); pollDebts();   /* the backup first — the server answers by it (Jarvis, #94) */
-  syncPlaces().then(syncStands); flushOutbox(); backfillOutbox(); flushLate(); syncTrucks(); syncFleet(); syncCountLog(); syncYard(); flushEv(); if(lsGet(CLKQ_LS,[]).length) flushClock();
+  syncPlaces().then(syncStands); flushOutbox(); backfillOutbox(); flushLate(); syncTrucks(); syncFleet(); syncCountLog(); syncYard(); flushEv(); rateSync(); if(lsGet(CLKQ_LS,[]).length) flushClock();
 }
 /* the tasks of the office, and what became of the orders that pass from driver to driver. His own words go first */
 async function pollTasks(){
@@ -2711,7 +2717,7 @@ async function loadOfficeJournal(id){
 function realDay(){ return state.source==='pdf' || (state.source==='none' && state.stops.length>0); }
 /* #774: what he did while a copy was on its way counted as saved with it, and the copy on the server stayed one step behind. Every change has a number, and
    one copy goes at a time */
-var backSeq=0, backRun=null;
+var backSeq=0, backRun=null, backCut=null;
 function scheduleBackup(){
   if(typeof bot==='undefined' || !bot || !BOT_API || bot.status!=='active' || !realDay()) return;
   if(duoIn()){ bot.backupDirty=false; return; }   /* #905: the copy is written by the server, out of the day of both */
@@ -2725,9 +2731,12 @@ async function sendBackup(){
   var n=backSeq;
   try{
     var body=JSON.stringify({day:dayOf(), stops:state.stops.length, done:done().length, data:JSON.stringify(state._share || state._solo ? Object.assign({}, state, {_share:undefined, _solo:undefined}) : state)});
-    var r=await botFetch('/api/backup',{method:'POST', headers:{'content-type':'application/json'}, body:body});
+    var c=window.AbortController ? new AbortController() : null, o={method:'POST', headers:{'content-type':'application/json'}, body:body}, t=0;
+    if(c){ o.signal=c.signal; backCut=function(){ c.abort(); }; t=setTimeout(backCut, 90000+body.length/2); }   /* the same time as in limited() */
+    var r=await botFetch('/api/backup',o).then(function(x){ clearTimeout(t); return x; }, function(e){ clearTimeout(t); throw e; });
     if(r.ok){ bot.backupAt=Date.now(); if(backSeq===n) bot.backupDirty=false; else { clearTimeout(scheduleBackup.t); scheduleBackup.t=setTimeout(doBackup, 1000); } }
   }catch(e){ /* no signal — the next change or the next poll tries again */ }
+  backCut=null;
 }
 /* restoreKnown: the copy on the server is known here — his own round, or one he was asked about */
 async function checkRestore(alone){
@@ -2813,7 +2822,7 @@ document.addEventListener('visibilitychange',function(){ if(!document.hidden && 
    next round of the timer may be three minutes away — by then the phone is in his pocket again (#421) */
 var backAt=0;
 function sendWaiting(){ if(!BOT_API || bot.status!=='active' || navigator.onLine===false || Date.now()-backAt<15000) return; backAt=Date.now();
-  if(bot.backupDirty) doBackup(); syncPlaces().then(syncStands).catch(function(){}); flushOutbox(); flushLate(); flushAcks(); if(lsGet(CLKQ_LS,[]).length) flushClock(); syncFleet(true); syncTrucks(); syncCountLog(); syncYard(); flushEv(); }
+  if(bot.backupDirty) doBackup(); syncPlaces().then(syncStands).catch(function(){}); flushOutbox(); flushLate(); flushAcks(); if(lsGet(CLKQ_LS,[]).length) flushClock(); syncFleet(true); syncTrucks(); syncCountLog(); syncYard(); flushEv(); rateSync(); }
 window.addEventListener('online', function(){ try{ if(duo.cut) duo.cut(); duoGo(); flushDns(); flushSafety(); }catch(e){} sendWaiting(); });
 /* FEEDBACK #64: on a phone that cannot install the app (Android Go) the browser may clear site data when space runs low — ask to keep it */
 try{ if(navigator.storage && navigator.storage.persist) navigator.storage.persisted().then(function(ok){ if(!ok) navigator.storage.persist(); }); }catch(e){}
@@ -3094,16 +3103,18 @@ function firstName(){ return ((bot.mates && bot.name) || state.driver||'').split
 /* UX stage 0 (docs/driver-ux/REVIEW.md §3): two fixed things — where I am in the day, and 🆘 — and a row of what matters
    now: "+ הזמנה" during the route (it used to float over the Waze button), what is still waiting to reach the office,
    messages, the cash, "⋯ עוד". Nothing was removed: the journal line, the phase and the truck line are still here. */
-var waitIdb=0, waitLate=0, waitAt=0;   /* waitLate: notes and safety reports of closed days */
-function pokeWait(){ waitAt=0; refreshWait(); }
-function refreshWait(){ if(Date.now()-waitAt<5000) return; waitAt=Date.now();
-  Promise.all([outbox().catch(function(){ return []; }), idbGet('kv','fleetOut').catch(function(){ return []; }), dayIndex().catch(function(){ return []; })]).then(function(r){
-    var n=(r[0]||[]).filter(function(x){ return !x.after; }).length+((r[1])||[]).length, late=(r[2]||[]).reduce(function(a,x){ return a+(x.wait||0); },0);
-    if(n!==waitIdb || late!==waitLate){ waitIdb=n; waitLate=late; redraw(); } }); }
-function pendingSend(){ if(typeof bot==='undefined' || !BOT_API || bot.status!=='active') return 0;
-  var n=waitIdb+waitLate+lsGet('gazgal-stand-dirty',[]).length+placesDirty().length+acksWait();   /* day reports + fleet (IndexedDB) + photos, places, notes, safety, approvals, what became of a task */
-  n+=evLate()+dnWaiting(state).length; state.stops.forEach(function(x){ if(safeWaits(x)) n++; if(x.needsOk && !x.reqSent && x.status==='pending') n++; });   /* a closed one is not asked about any more (flushRequests) */
-  return n; }
+var waitRep=0, waitFleet=0, waitLate=0, waitAt=0, waitSeen=false, waitBad=false;   /* waitRep: reports of closed days · waitFleet: of the truck · waitLate: notes and safety reports of closed days */
+function pokeWait(){ waitAt=0; return refreshWait(); }
+function refreshWait(){ if(Date.now()-waitAt<5000) return Promise.resolve(); waitAt=Date.now(); var bad=false, no=function(){ bad=true; return null; };
+  return Promise.all([outbox().catch(no), idbGet('kv','fleetOut').catch(no), dayIndex().catch(no)]).then(function(r){
+    var ch=r[0] ? repRead(r[0]) : false, n=r[0] ? repWait.length : waitRep, f=bad && !r[1] ? waitFleet : (r[1]||[]).length, late=r[2] ? r[2].reduce(function(a,x){ return a+(x.wait||0); },0) : waitLate;   /* a read that failed is not "nothing waits" */
+    if(bad!==waitBad){ waitBad=bad; ch=true; } if(!bad && !waitSeen){ waitSeen=true; ch=true; }
+    if(ch || n!==waitRep || f!==waitFleet || late!==waitLate){ waitRep=n; waitFleet=f; waitLate=late; redraw(); } }); }
+/* all that has not reached the office, one list: the number at the top and the words of the card "גיבוי בשרת" come out of it. They were two, and the card said "✓" while a report was waiting */
+function waitList(){ var sf=0, rq=0; state.stops.forEach(function(x){ if(safeWaits(x)) sf++; if(x.needsOk && !x.reqSent && x.status==='pending') rq++; });   /* a closed one is not asked about any more (flushRequests) */
+  return [[waitRep,'דוחות של ימים שנסגרו','דוח של יום שנסגר'], [waitFleet,'דיווחי משאית','דיווח משאית'], [lsGet('gazgal-stand-dirty',[]).length,'תמונות עמדה'], [placesDirty().length,'מיקומי חנייה'], [dnWaiting(state).length,'תעודות משלוח'], [sf,'דיווחי בטיחות'],
+    [evLate(),'רישומי סגירה'], [waitLate,'תעודות ודיווחים מימים שנסגרו'], [rq,'בקשות אישור'], [acksWait(),'תשובות למשרד']].filter(function(x){ return x[0]>0; }); }
+function pendingSend(){ if(typeof bot==='undefined' || !BOT_API || bot.status!=='active') return 0; return waitList().reduce(function(a,x){ return a+x[0]; },0); }
 function topbar(){
   var d=done().length, n=state.stops.length, t=cashTotals(), w=pendingSend(), onRoute=state.phase==='route' && cur(), onDay=state.phase==='route' || state.source!=='sample';   /* נדיר 14/12: "+ הזמנה" also after the last stop is done. 25/12 (#866): and in the morning, also with no journal — he was on the road and could not add the first one. Not on the sample: a real journal replaces it */
   var prog = !n ? (state.source==='none' ? 'אין יומן' : '0 עצירות') : onRoute ? 'עצירה '+Math.min(d+1,n)+' מתוך '+n : state.phase==='morning' ? n+' עצירות · לפני יציאה' : d+' מתוך '+n+' הושלמו';
@@ -3445,6 +3456,7 @@ function viewRoute(){
       (p[1] ? '<button class="linkish" type="button" data-sheet="peek" data-preset="'+esc(p[1].id)+'">הבא בתור: <b>'+esc(p[1].name)+'</b> · הודעה / חיוג / Waze ←</button>' : '')+
     '</section>';
   }
+  out+=rateStrip();   /* under the next stop: its buttons do not move because of it (Jarvis, #958) */
   if(p.length>1){
     var lm=state.lastMoved && byId(state.lastMoved);
     if(lm && lm.status==='pending' && p.indexOf(lm)>=0 && p.length-p.indexOf(lm)>2)
@@ -3470,7 +3482,7 @@ function viewRoute(){
       /* 📨 the customer asks for an invoice / a receipt (נדיר 10/12): sent to him when Bashan makes it */
       var rqB = s.status==='delivered' && s.kind!=='task' && bashanOn() && /^\d{1,5}$/.test(String(s.cust||'')) ? '<button class="ic" type="button" data-sheet="docreq" data-preset="'+esc(s.id)+'" aria-label="חשבונית או קבלה במייל ל'+esc(s.name)+'"'+(s.docreq?' style="border-color:var(--info)"':'')+'>📨</button>' : '';
       var dnB = s.status==='delivered' && s.kind!=='task' ? '<button class="ic" type="button" data-sheet="dn" data-preset="'+esc(s.id)+'" aria-label="תעודת משלוח ל'+esc(s.name)+'"'+(dnAll(s).length?' style="border-color:var(--info)"':'')+'>🧾</button>' : '';
-      return '<div class="li done-li"><span class="n">'+(s.status==='delivered'?'✓':'✕')+'</span><div><div class="t">'+esc(s.name)+'</div><div style="margin-top:4px">'+tg+(duoMine(r.by) ? '' : ' <span class="tag t-info">👥 '+esc(duoName(r.by))+'</span>')+'</div></div><div class="ctl">'+rqB+dnB+(s.status==='delivered' ? '<button class="ic" type="button" data-sheet="leak" data-preset="'+esc(s.id)+'" aria-label="דליפה או תקלה אצל '+esc(s.name)+'"'+(s.leak?' style="border-color:var(--bad)"':'')+'>⚠️</button>' : '')+'<button class="ic" type="button" data-reopen="'+s.id+'" aria-label="פתח מחדש את '+esc(s.name)+'">↺</button></div></div>';
+      return '<div class="li done-li"><span class="n">'+(s.status==='delivered'?'✓':'✕')+'</span><div><div class="t">'+esc(s.name)+'</div><div style="margin-top:4px">'+tg+(duoMine(r.by) ? '' : ' <span class="tag t-info">👥 '+esc(duoName(r.by))+'</span>')+'</div>'+rateBtn(s)+'</div><div class="ctl">'+rqB+dnB+(s.status==='delivered' ? '<button class="ic" type="button" data-sheet="leak" data-preset="'+esc(s.id)+'" aria-label="דליפה או תקלה אצל '+esc(s.name)+'"'+(s.leak?' style="border-color:var(--bad)"':'')+'>⚠️</button>' : '')+'<button class="ic" type="button" data-reopen="'+s.id+'" aria-label="פתח מחדש את '+esc(s.name)+'">↺</button></div></div>';
     }).join('')+'</div></section>';
   }
   return out+'</main>';
@@ -3480,7 +3492,7 @@ function truckCard(){
   if(!tn) return '<section class="card"><h3>🛻 על המשאית עכשיו</h3><p class="hint">אין עדיין ספירה של המשאית היום. ספור כשאתה יוצא מהמתקן או מהמחסן, ומשם האפליקציה עוקבת לבד אחרי כל אספקה.</p>'+
     '<button class="btn btn-accent btn-sm" type="button" data-sheet="count" data-preset="'+ME()+'|יציאה">ספור את המשאית עכשיו</button></section>';
   var v=tn.v, cell=function(n,l){ return '<div class="kpi"><span class="v num"'+(n<0?' style="color:var(--bad)"':'')+'>'+n+'</span><span class="k">'+l+'</span></div>'; };
-  return '<section class="card"><div class="sec" style="margin:0;flex-wrap:wrap"><h3>🛻 על המשאית עכשיו'+(state.truck?' <small class="muted num">'+esc(state.truck)+'</small>':'')+'</h3><span class="tag t-info">'+esc(tn.from)+'</span></div>'+
+  return '<section class="card"><div class="sec" style="margin:0;flex-wrap:wrap"><h3>🛻 על המשאית עכשיו</h3>'+(state.truck?'<small class="muted num" style="font-weight:700;margin-inline-end:auto">'+esc(state.truck)+'</small>':'')+'<span class="tag t-info">'+esc(tn.from)+'</span></div>'+
     '<div class="grid2">'+cell(v.gm,'גדולים מלאים · 48')+cell(v.km,'קטנים מלאים · 12')+cell(v.gr,'גדולים ריקים')+cell(v.kr,'קטנים ריקים')+'</div>'+
     '<p class="hint">'+(tn.n?'אחרי '+tn.n+' אספקות':'עוד לא סופק כלום')+(tn.late?' מהבוקר':' מאז')+'. מספר שלילי = משהו לא נרשם — ספור מחדש.</p>'+
     '<button class="btn btn-ghost btn-sm" type="button" data-sheet="count" data-preset="'+ME()+'|">ספור את המשאית מחדש</button></section>';
@@ -3964,42 +3976,78 @@ function outbox(){ return idbGet('kv','outbox').then(function(x){ return x||[]; 
 /* what the office's list says of a day, out of the day as it stands in the archive. men, round: a day of two (#905) */
 function repMeta(id){ var R=report(), got=whoGot(), left=duoLeft(), m={id:id, iso:isoOf(dayOf()), date:dayOf(), journals:journalNos(), driver:state.driver, del:R.del.length, n:state.stops.length, cash:R.t.cash, cheque:R.t.cheque, nq:R.t.nq, later:R.t.later, unpaid:R.t.unpaid,
   handover:state.handover, gap:hoGap(R), text:reportText(R)}; if(got.length) m.men=got; if(left.length) m.left=left.slice(0,80); if(state.round) m.round=state.round; return m; }
-function outboxDrop(id){ return idbEdit('kv','outbox',function(l){ return (l||[]).filter(function(x){ return x.id!==id; }); }); }
+/* The number of a report is the day and the journal: a day that was closed empty, loaded again and closed once more has the same one. So what is done to a report in the queue is done to that closing of it (c: when it was closed;
+   none on what an older version put there): what is known of the first closing never takes the second one off the list (Duet, #1010) */
+function repKey(x){ return x.id+' '+(x.c||''); }
+function outboxDrop(it){ return idbEdit('kv','outbox',function(l){ return (l||[]).filter(function(x){ return repKey(x)!==repKey(it); }); }); }
 function outboxAdd(it){ return idbEdit('kv','outbox',function(l){ return (l||[]).filter(function(x){ return x.id!==it.id; }).concat([it]); }); }
 /* 👥 the report of a day that the other one closed: is it this phone's turn to send it. Not before half an hour went by, and not when it is there already */
-async function outboxTurn(it){ if(it.after>Date.now()) return false; var q=await botFetch('/api/report/'+encodeURIComponent(it.id)).then(function(r){ return r.ok ? r.json() : null; }).catch(function(){ return null; }); if(q && q.here) await outboxDrop(it.id); return !!q && !q.here; }
-var flushing=false;
+async function outboxTurn(it){ if(it.after>Date.now()) return false; var q=await botFetch('/api/report/'+encodeURIComponent(it.id)).then(function(r){ return r.ok ? r.json() : null; }).catch(function(){ return null; }); if(q && q.here) await outboxDrop(it); return !!q && !q.here; }
 /* every closed day in the phone's archive that never reached the office joins the outbox (the first days were closed
    before the server took reports) — so the office's history is complete */
 async function backfillOutbox(){
   if(!BOT_API || bot.status!=='active' || backfillOutbox.done) return; backfillOutbox.done=true;
   try{ var idx=await dayIndex(), ob=await outbox(), add=[];
     for(var i=0;i<idx.length;i++){ var x=idx[i]; if(x.sent || ob.some(function(o){ return o.id===x.id; })) continue;
-      var rec=await idbGet('days', x.id); if(!rec) continue; migrateRec(rec);
-      add.push({id:x.id, meta:withDay(rec.day, rec.photos||{}, function(){ return repMeta(x.id); })}); }
+      var rec=await idbGet('days', x.id); if(!rec) continue; migrateRec(rec); if(repGot[x.id+' '+(rec.day.closedAt||'')]) continue;   /* it arrived a moment ago, and the list of days was read before that was written there: it went up a second time */
+      add.push({id:x.id, c:rec.day.closedAt||'', meta:withDay(rec.day, rec.photos||{}, function(){ return repMeta(x.id); })}); }
     for(var k=0;k<add.length;k++) await outboxAdd(add[k]); if(add.length) flushOutbox();
   }catch(e){ backfillOutbox.done=false; }
 }
-async function flushOutbox(){
-  if(flushing || !BOT_API || bot.status!=='active') return; flushing=true;
-  try{
-    var ob=await outbox();
-    for(var i=0;i<ob.length;i++){ if(ob[i].after && !await outboxTurn(ob[i])) continue; var it=ob[i], rec=await idbGet('days', it.id), pdf=it.pdfb ? new Blob([it.pdfb],{type:'application/pdf'}) : it.pdf||null; if(!rec){ await outboxDrop(it.id); continue; }
-      /* the PDF waits as bytes: Safari's private window does not keep a file in the phone's database, and then nothing of the list was kept */
-      if(!pdf){ try{ pdf=await pdfBlob(migrateRec(rec)); var by=await pdf.arrayBuffer(); await idbEdit('kv','outbox',(function(id,by){ return function(l){ return (l||[]).map(function(x){ return x.id===id ? Object.assign({},x,{pdfb:by}) : x; }); }; })(it.id,by)); }catch(e){} }
-      var fd=new FormData(); fd.append('meta', JSON.stringify(it.meta)); fd.append('snap', JSON.stringify(rec.day)); if(pdf) fd.append('pdf', pdf, pdfName(rec));
-      var r=await botFetch('/api/report',{method:'POST', body:fd}).catch(function(){ return null; });
-      if(r && r.ok){ await outboxDrop(it.id); await idbEdit('kv','dayIndex',(function(id,at){ return function(l){ return (l||[]).map(function(x){ return x.id===id ? Object.assign({},x,{sent:at}) : x; }); }; })(it.id,Date.now()));
-        if(!document.querySelector('.scrim') && state.view==='history') fillHistory(); toast('☁ הדוח של '+it.meta.date+' הגיע למשרד'); }
-      /* refused by the office, not a lost signal: it stays, he is told once, and the days after it go (ג׳רוויס, #737) */
-      else if(r && r.status>=400 && r.status<500 && r.status!==401 && r.status!==403 && r.status!==429){ if(it.bad) continue;
-        await idbEdit('kv','outbox',(function(id,st){ return function(l){ return (l||[]).map(function(x){ return x.id===id ? Object.assign({},x,{bad:st}) : x; }); }; })(it.id,r.status));
-        toast('⚠ המשרד לא קלט את הדוח של '+it.meta.date+'. אפשר לשלוח אותו ידנית: ״דוחות קודמים״ ← ״📤 שתף PDF״', 8000); }
-      else break;   /* no signal — the rest waits too */
-    }
-  }catch(e){}
-  flushing=false; pokeWait();
+/* one run at a time. quick: the turn of every 30 seconds — a report that the office refused is not sent up whole again and again */
+var outRun=null;
+function flushOutbox(quick){ if(outRun) return quick===true ? outRun : outRun.then(function(){ return flushOutbox(true); });   /* a day that was closed while another one is going: it goes right after it */
+  var end=function(){ outRun=null; return pokeWait(); }; outRun=sendReports(quick===true).then(end, end); return outRun; }
+/* the PDF: a minute, and three turns. A page that cannot be drawn on this phone does not hold the report itself: then it goes without the file, and that is said */
+var PDF_MOST=6e4, PDF_TRIES=3;
+function outboxSet(it, o){ return idbEdit('kv','outbox',function(l){ return (l||[]).map(function(x){ return repKey(x)===repKey(it) ? Object.assign({},x,o) : x; }); }); }
+/* what the phone could not write down (its storage is full, or broken): known until the app is closed, so a report neither waits for good nor goes up again every 30 seconds */
+var repPdf={}, repGot={};
+async function sendReports(quick){
+  if(!BOT_API || bot.status!=='active') return;
+  var ob; try{ ob=await outbox(); }catch(e){ repSay('net'); return; }
+  for(var i=0;i<ob.length;i++){ try{ if(await sendReport(ob[i], quick)===false) break; }catch(e){ repSay('net'); } }   /* one that cannot be read or written does not hold the ones after it */
+  if(repNow==='go') repSay('');
 }
+/* one report. → false: no signal, the rest waits too */
+async function sendReport(it, quick){
+      if(repGot[repKey(it)]){ await outboxDrop(it); return; } if(quick && (it.bad || it.after)) return; if(it.after && !await outboxTurn(it)) return; var rec=await idbGet('days', it.id), pdf=it.pdfb ? new Blob([it.pdfb],{type:'application/pdf'}) : it.pdf||null; if(!rec){ await outboxDrop(it); return; }
+      var now=(rec.day||{}).closedAt||''; if(it.c && now && now!==it.c){ migrateRec(rec); it={id:it.id, c:now, meta:withDay(rec.day, rec.photos||{}, function(){ return repMeta(rec.id); })}; pdf=null; await outboxAdd(it).catch(function(){}); if(repGot[repKey(it)]){ await outboxDrop(it); return; } }   /* the app was closed in the middle of the second closing: the file is already of the second one, and the words that wait are of the first */
+      repSay('go');
+      /* the PDF waits as bytes: Safari's private window does not keep a file in the phone's database, and then nothing of the list was kept */
+      if(!pdf){ try{ pdf=await Promise.race([pdfBlob(migrateRec(rec)), sleep(PDF_MOST).then(function(){ throw new Error('slow'); })]); }catch(e){ pdf=null; }
+        if(pdf) try{ await outboxSet(it, {pdfb:await pdf.arrayBuffer()}); }catch(e){}
+        else { var ky=repKey(it), no=repPdf[ky]=Math.max(it.nopdf||0, repPdf[ky]||0)+1; if(no<PDF_TRIES){ repSay('pdf'); await outboxSet(it, {nopdf:no}).catch(function(){}); return; } } }
+      var fd=new FormData(); fd.append('meta', JSON.stringify(it.meta)); fd.append('snap', JSON.stringify(rec.day)); if(pdf) fd.append('pdf', pdf, pdfName(rec));
+      var r=await botFetch('/api/report',{method:'POST', body:fd}).catch(function(){ return null; }), j=r && r.ok ? await r.json().catch(function(){ return null; }) : null;
+      if(j && j.ok===true){ repGot[repKey(it)]=repGot[it.id+' '+now]=1; await outboxDrop(it).catch(function(){}); await idbEdit('kv','dayIndex',(function(at){ return function(l){ return (l||[]).map(function(x){ return x.id===it.id && (!it.c || !x.closedAt || x.closedAt===it.c) ? Object.assign({},x,{sent:at}) : x; }); }; })(Date.now())).catch(function(){});
+        repIn(it, !!pdf); if(!document.querySelector('.scrim') && state.view==='history') fillHistory(); toast('☁ הדוח של '+it.meta.date+' הגיע למשרד'); }
+      /* refused by the office, not a lost signal: it stays, he is told once, and the days after it go (ג׳רוויס, #737) */
+      else if(r && sentOk(r.status)<0){ if(it.bad) return;
+        await outboxSet(it, {bad:r.status}).catch(function(){}); repBad(it);
+        toast('⚠ המשרד לא קלט את הדוח של '+it.meta.date+'. אפשר לשלוח אותו ידנית: ״דוחות קודמים״ ← ״📤 שתף PDF״', 8000); }
+      else { repSay('net'); return false; }   /* no signal, a server that is down, or an answer that is not the office's */
+}
+/* ================= the closed day's report: is it at the office? (נדיר, 31/12) =================
+   A report could wait on the phone and nothing on the screen said so. Now a band under the top bar says "הדוח עוד לא במשרד" from the closing on, whatever screen is open, and turns to "הדוח במשרד" only
+   when the office's server has answered that it has it: not when it was sent. It is tried at once and then every 30 seconds while the app is open.
+   repWait — what waits, out of the outbox itself (null: not read yet) · repOk — the last one that arrived; stays until ✕, the next round or the next day · repTill — until when a new version of the app waits for the sending */
+var REPOK_LS='gazgal-rep-ok', REP_EVERY=3e4, REP_HOLD=6e4, repWait=null, repOk=lsGet(REPOK_LS,null), repNow='', repTill=Date.now()+REP_HOLD;
+function repSay(k){ if(repNow!==k){ repNow=k; redraw(); } }
+function repRead(ob){ var L=ob.filter(function(x){ return !x.after && !repGot[repKey(x)]; }).map(function(x){ return {id:x.id, c:x.c||'', date:(x.meta||{}).date||'', bad:x.bad||0}; }), ch=JSON.stringify(L)!==JSON.stringify(repWait||[]); repWait=L; return ch; }
+function repIn(it, pdf){ repWait=(repWait||[]).filter(function(x){ return repKey(x)!==repKey(it); }); repNow=''; repOk={id:it.id, date:it.meta.date, at:Date.now(), pdf:pdf?1:0}; lsSet(REPOK_LS,repOk); redraw(); }
+function repBad(it){ (repWait||[]).forEach(function(x){ if(repKey(x)===repKey(it)) x.bad=1; }); redraw(); }
+function repTry(){ if(document.hidden || !(repWait||[]).some(function(x){ return !x.bad; })) return; flushOutbox(true); }
+function repDates(L){ return L.slice(0,3).map(function(x){ return x.date; }).join(', ')+(L.length>3 ? ' ועוד '+(L.length-3) : ''); }
+function repBand(){ if(!BOT_API) return ''; var W=repWait||[], L=W.filter(function(x){ return !x.bad; }), B=W.filter(function(x){ return x.bad; }), out='';
+  if(L.length && bot.status!=='active'){ if(bot.name) out+='<div class="repb no" role="status"><div><b>⚠ '+(L.length>1?L.length+' דוחות עוד לא במשרד':'הדוח עוד לא במשרד')+'</b><small>'+esc(repDates(L))+' · הטלפון לא מחובר למשרד, ולכן כלום לא נשלח. לדבר עם המשרד.</small></div></div>'; }
+  else if(L.length) out+='<div class="repb" id="repBand" role="status"><div><b>⏳ '+(L.length>1?L.length+' דוחות עוד לא במשרד':'הדוח עוד לא במשרד')+'</b><small>'+esc(repDates(L))+' · '+
+    (repNow==='net' ? 'השליחה לא הצליחה. מנסים שוב כל חצי דקה, כשהאפליקציה פתוחה.' : repNow==='pdf' ? 'ה־PDF עוד לא מוכן. מנסים שוב.' : repNow==='go' ? 'נשלח עכשיו. להשאיר את האפליקציה פתוחה.' : 'מחכה לשליחה. להשאיר את האפליקציה פתוחה.')+'</small></div><button type="button" class="btn btn-ghost btn-sm" data-rep="go">שלח עכשיו</button></div>';
+  if(B.length && bot.status==='active') out+='<div class="repb no" role="status"><div><b>⚠ המשרד לא קלט את הדוח של '+esc(repDates(B))+'</b><small>לשלוח ידנית: ״דוחות קודמים״ ← היום ← ״📤 שתף PDF״.</small></div></div>';
+  if(!W.length && repOk && ilDayOf(repOk.at)===ilToday() && state.phase!=='route') out+='<div class="repb in" id="repBand" role="status"><div><b>✓ הדוח במשרד</b><small>'+esc(repOk.date)+' · התקבל ב־'+new Date(repOk.at).toLocaleTimeString('he-IL',{hour:'2-digit',minute:'2-digit',timeZone:'Asia/Jerusalem'})+(repOk.pdf ? '' : ' · בלי קובץ PDF. אפשר לשתף אותו מ״דוחות קודמים״')+'</small></div><button type="button" class="btn btn-ghost btn-sm" data-rep="x" aria-label="סגור הודעה">✕</button></div>';
+  return out; }
+/* a new version of the app waits until the report is there, a minute at the most */
+function repHold(){ return !!BOT_API && bot.status==='active' && Date.now()<repTill && (repWait===null || repWait.some(function(x){ return !x.bad; })); }
 function migrateRec(rec){ rec.day=migrate(rec.day); return rec; }
 async function sharePdf(){
   var btn=document.getElementById('sharePdf'); btn.disabled=true; btn.textContent='מכין PDF…';
@@ -4021,12 +4069,17 @@ function prevCard(R){
       '<span class="r">סה״כ מיכלים</span>'+f('kt',tot(v,1),'סה״כ מיכלים 12')+f('gt',tot(v,2),'סה״כ מיכלים 48')+'</div>'+
     '<p class="hint">״סה״כ מיכלים״ = מלאים + ריקים על המשאית, כמו בשורה ״יתרות מיכלים ריקים״ בטופס.</p></section>';
 }
-function backupCard(){
-  var st=lsGet('gazgal-stand-dirty',[]).length, pl=placesDirty().length, dn=dnWaiting(state).length, sf=state.stops.filter(safeWaits).length, ev=evLate();
-  var wait=st+pl+dn+sf+ev+waitLate;
-  return '<section class="card"><h3>☁️ גיבוי בשרת</h3>'+
-    (wait ? '<p>⏳ ממתינים לעלות: '+[st?st+' תמונות עמדה':'', pl?pl+' מיקומי חנייה':'', dn?dn+' תעודות משלוח':'', sf?sf+' דיווחי בטיחות':'', ev?ev+' רישומי סגירה':'', waitLate?waitLate+' תעודות ודיווחים מימים שנסגרו':''].filter(Boolean).join(' · ')+'</p><p class="hint">עולים לבד כשיש קליטה.</p><button type="button" class="btn btn-ghost btn-sm" id="backupNow">העלה עכשיו</button>'
-      : '<p style="margin:0">✓ כל תמונות העמדות, מיקומי החנייה ותעודות המשלוח שמורים בשרת — גם אם הטלפון נתקע או מוחלף.</p>')+'</section>'; }
+function backupCard(){ var L=waitList(), h='<section class="card"><h3>☁️ גיבוי בשרת</h3>';
+  if(!BOT_API || bot.status!=='active') return h+'<p style="margin:0">⚠ הטלפון לא מחובר למשרד, ולכן כלום לא נשלח ולא נשמר בשרת.</p></section>';
+  return h+(L.length ? '<p>⏳ ממתינים לעלות: '+L.map(function(x){ return x[0]+' '+(x[0]===1 && x[2] || x[1]); }).join(' · ')+'</p><p class="hint">עולים לבד כשיש קליטה והאפליקציה פתוחה.</p><button type="button" class="btn btn-ghost btn-sm" id="backupNow"'+(sendNow.on?' disabled':'')+'>'+(sendNow.on?'מעלה…':'העלה עכשיו')+'</button>'
+      : !waitSeen || waitBad ? '<p style="margin:0">בודק מה עוד לא עלה…</p>'
+      : '<p style="margin:0">✓ אין מה שממתין. הדוחות של הימים שנסגרו, תעודות המשלוח, תמונות העמדות ומיקומי החנייה שמורים בשרת, גם אם הטלפון נתקע או מוחלף.</p>')+'</section>'; }
+/* "העלה עכשיו": everything on that list, all at once and none waiting behind another, and at the end what is true: all is there, or how many are not */
+async function sendNow(){ if(sendNow.on || !BOT_API || bot.status!=='active') return; sendNow.on=true; toast('מעלה…'); evOff=0;
+  var draw=function(){ if(sheetKind==='more') openSheet('more'); else redraw(); }, safe=function(f){ return Promise.resolve().then(f).catch(function(){}); }; draw();
+  await Promise.race([sleep(9e4), Promise.all([flushOutbox, function(){ return safe(syncPlaces).then(syncStands); }, flushDns, flushSafety, flushLate, flushEv, flushAcks, flushRequests, doBackup, function(){ return syncFleet(true); }].map(safe))]);
+  await safe(pokeWait); sendNow.on=false; var n=pendingSend(); draw(); if(bot.status!=='active'){ toast('⚠ הטלפון לא מחובר למשרד. מה שחיכה נשאר בטלפון', 6000); return; }
+  toast(!waitSeen || waitBad ? '⚠ לא הצלחתי לבדוק מה עוד בטלפון. לנסות שוב' : n ? '⏳ '+(n>1 ? n+' פריטים עוד לא עלו' : 'פריט אחד עוד לא עלה')+'. ננסה שוב לבד כשיש קליטה' : '✓ הכול במשרד', n || !waitSeen || waitBad ? 6000 : 0); }
 function dnListCard(){ var L=[]; state.stops.forEach(function(s){ if(s.status==='delivered') dnAll(s).forEach(function(n){ L.push({s:s, n:n}); }); }); if(!L.length) return '';
   return '<section class="card"><h3>🧾 תעודות המשלוח של היום ('+L.length+')</h3><div class="list">'+L.map(function(x){ var s=x.s, n=x.n, mine=duoMine(n.by);
     return '<button type="button" class="li dnl" data-sheet="dn" data-preset="'+esc(s.id)+'"><span class="n num">'+dnNo(n.no)+'</span><div><div class="t">'+esc(s.name)+'</div><div class="s">'+
@@ -4074,7 +4127,7 @@ async function dayId(){
   var at=(state.firstAt||Date.now()).toString(36), jn=String(state.journal||'').replace(/[^\w-]/g,''), id=isoOf(dayOf())+'-'+(jn||'x'+at), sh=(state._share||{}).id, was;
   if(sh) return id+'-'+String(sh).replace(/\W/g,'').slice(-6);   /* #905: the day of two phones: the same place on both, and never the one of a day that one of them closed alone */
   was=jn ? await idbGet('days', id) : null;
-  return was && was.day && was.day.firstAt && state.firstAt && was.day.firstAt!==state.firstAt ? id+'-'+at : id;
+  return was && was.day && was.day.firstAt && was.day.firstAt!==state.firstAt ? id+'-'+at : id;   /* also when nothing was done in this one: an empty day took the place of the one that was worked, here and at the office */
 }
 /* other: the day of two phones was closed by the other one (#905). His phone sends the report; here the day goes into the archive only */
 async function closeDay(other){
@@ -4098,17 +4151,20 @@ async function closeDay(other){
       return l.filter(function(x){ return x.iso>=cut; }).sort(function(a,b){ return a.id<b.id?1:-1; }); });
     for(var i=0;i<old.length;i++){ await idbDel('days', old[i].id); }
     /* after: the other one closed it, and his phone sends the report. This one sends it only when that one did not come (a phone that broke, or was lost, on the way to the office) */
-    if(!other || snap.round) await outboxAdd(Object.assign({id:id, meta:meta}, other ? {after:Date.now()+30*6e4} : {}));
+    if(!other || snap.round) await outboxAdd(Object.assign({id:id, c:snap.closedAt, meta:meta}, other ? {after:Date.now()+30*6e4} : {}));
+    if(!other){ repWait=(repWait||[]).filter(function(x){ return x.id!==id; }).concat([{id:id, c:snap.closedAt, date:dayOf(), bad:0}]); repOk=null; lsSet(REPOK_LS,null); repNow=''; repTill=Date.now()+REP_HOLD; }
     /* no end-of-day count: the truck still gets a closing — what it should hold by the app — so tomorrow goes on from it */
     if(!other && state.truck && !R.eve && R.exp) truckSave(state.truck, {id:'C'+Date.now(), v:R.exp, moment:'סוף יום (מחושב, בלי ספירה)', time:new Date().toLocaleTimeString('he-IL',{hour:'2-digit',minute:'2-digit'})});
     if(R.eve){ try{ localStorage.setItem('gazgal-last-close', JSON.stringify({date:dayOf(), v:R.eve.v, journal:state.journal, plate:state.truck||''})); }catch(e){} }
   }
   state=migrate(fresh()); state.memory=mem; state.start=start; clearPhotos(); save();
   try{ localStorage.removeItem(BC_LS); }catch(e){}   /* 👤 the day's Bashan cards go with the day (Q4) */
-  if(!other) sendLive(true); setTimeout(afterClose, 1500);
+  rateForget();
+  if(!other) sendLive(true); setTimeout(afterClose, 50);
 }
 /* the report after a copy that is still on its way: once the report is there the server lets go of the copy of that round (#782) */
-function afterClose(){ Promise.resolve(backRun).then(function(){ flushOutbox(); flushLate(); flushAcks(); }); }
+/* … but it does not wait long for it: with no reception that was a minute and a half in which the report was not even tried. After 4 seconds the copy is cut off, and what is cut does not arrive after the report */
+function afterClose(){ (backRun ? Promise.race([backRun, sleep(4000).then(function(){ if(backCut) backCut(); })]) : Promise.resolve()).then(function(){ flushOutbox(); flushLate(); flushAcks(); }); }
 function viewHistory(){
   return '<main><div class="hero"><span class="eyebrow">ארכיון · '+KEEP_DAYS+' יום אחרונים</span><h1>דוחות קודמים</h1></div>'+
     '<div id="histList"><div class="loading"><div class="spin"></div>טוען…</div></div>'+
@@ -4185,7 +4241,7 @@ function render(){ drawWait=false;
   var v=state.view;
   var body = v==='stock' ? viewStock() : v==='history' ? viewHistory() : v==='doc' ? viewDoc() : v==='cash' ? viewCash() : state.phase==='morning' ? viewMorning() : v==='end' ? viewEnd() : viewRoute();
   var onRoute=!/^(stock|history|doc|cash|end)$/.test(v||'') && state.phase!=='morning';
-  document.getElementById('app').innerHTML = topbar()+(onRoute?farNote():'')+body+navbar();
+  document.getElementById('app').innerHTML = topbar()+repBand()+(onRoute?farNote():'')+body+navbar();
   if(v==='doc') layoutDoc();
   if(v==='history') fillHistory();
   if(v==='cash') fillPayHist();
@@ -4587,6 +4643,7 @@ function openSheet(kind,preset){
       '<button class="btn btn-accent" type="button" id="drqSend">📨 שלח בקשה</button><button class="btn btn-ghost btn-sm" type="button" data-close>ביטול</button>';
   }
   if(kind==='receipt' && c) html=rcSheet(c);
+  if(kind==='rate' && c) html=rateSheet(c);
   document.getElementById('sheetRoot').innerHTML='<div class="scrim" data-scrim><div class="sheet" role="dialog" aria-modal="true"><div class="grab"></div>'+html+'</div></div>';
   if(draft && c && duoIn() && (kind==='handover' || STOP_KINDS.indexOf(kind)>=0)){ draft.sig=duoSig(c); duoGo(); }   /* #905: is it still open on the other phone — known before he has filled it in */
   sheetDirty=false; if(histPend){ histPend=false; histSheet=true; } else if(!histSheet){ pushHist('sheet'); histSheet=true; }   /* #220: Android's back closes this sheet first */
@@ -4660,6 +4717,58 @@ async function rcSend(id, num, pick){ var c=byId(id), j={}, st=0; if(!c || RC.on
     if(sheetKind) toast('הקבלה מוכנה. לחץ שוב על ״🧾 קבלה בוואטסאפ״ כדי לפתוח את וואטסאפ.', 6000); else { RC.link={stop:id, wa:j.wa, to:j.to, no:j.no}; openSheet('receipt', id); } return; }   /* the phone did not let it open by itself (the answer took long): a button that does */
   if(st===200 && j.pick && c){ if(sheetKind && !rcMine(id)){ redraw(); toast('צריך לבחור איזו קבלה לשלוח. לחץ שוב על ״🧾 קבלה בוואטסאפ״.', 6000); return; } RC.pick={stop:id, num:num, L:j.pick}; openSheet('receipt', id); redraw(); return; }
   redraw(); rcSay(id, !st ? 'אין קליטה. הקבלה לא נשלחה, נסה שוב כשיש קליטה.' : j.error==='no_receipt' ? (pick ? 'הקבלה הזאת כבר לא נמצאה בבש״ן.' : 'עוד אין קבלה בבש״ן ללקוח הזה. נסה שוב מאוחר יותר.') : j.error==='phone' ? 'מספר נייד לא תקין (05X ועוד 7 ספרות).' : j.error==='too_many' ? 'נשלחו היום '+j.max+' קבלות מהטלפון. בקש מהמשרד לשלוח.' : st===404 || st===503 ? 'שליחת קבלה לא זמינה עכשיו. בקש מהמשרד לשלוח.' : 'בש״ן לא ענה. נסה שוב בעוד רגע.'); }
+/* ================= ⭐ a rating at Google (נדיר 29/12, #958) =================
+   After a supply he may ask the customer, by his own WhatsApp: it opens with the message ready and he presses send there. Nothing goes out by itself, and no step is added to the closing.
+   · Once a customer: who asked and when is in the office by the mobile, one list for the drivers, the technicians and the office (rate.js). The strip is there only when the office has answered today
+     that nobody asked this mobile, and once a day for a mobile. The button in "הושלמו" is always there, and to ask again he has to confirm.
+   · RT, on this phone: k — what the office said of the mobiles of this day { t: when, at, by } (at 0: nobody asked) · q — what he asked and the office has not heard yet · s — the mobiles that had a strip today.
+   · Google's rules: everybody is asked alike, and nothing is given in return.
+   · bot.rate — the message whole, as the office's server gives it (server/src/ratewords.js, one place for the drivers, the technicians and the office). Kept here for when there is no reception; '' — a company with no page at Google */
+var RATE_LS='gazgal-drv-rate', RATE_OLD=18e5, RT=Object.assign({k:{}, q:[], s:{}}, lsGet(RATE_LS,{})), rateAsk='', rateLink=null, rateBusy=false, rateOff=0;
+function rateHref(num){ return 'https://api.whatsapp.com/send/?phone='+intl(num)+'&text='+encodeURIComponent(bot.rate); }   /* not wa.me: wherever it opens in a browser it turns every 😊 into "�" */
+function rateWords(v){ return typeof v==='string' && /https?:\/\/\S+/.test(v) ? v : ''; }
+function rateReal(v){ var d=String(v||'').replace(/\D/g,'').replace(/^972/,'0'); return /^05\d{8}$/.test(d) ? d : ''; }
+function rateNum(s){ return s.rateTo || rateReal((dnMobile(s)||{}).num); }
+function rateHas(){ return !!BOT_API && bot.status==='active' && !!bot.rate && state.source!=='sample'; }
+function rateOk(s){ return rateHas() && !!s && s.status==='delivered' && s.kind!=='task' && (s.items||[]).some(function(i){ return i.actual>0; }); }   /* gas was supplied: not a task, and not only empties that were taken */
+function rateWas(num){ var k=num && RT.k[num]; return k && k.at ? k : null; }
+function rateFree(num){ var k=num && RT.k[num]; return !!k && !k.at && ilDayOf(k.t)===ilToday(); }
+function ilDayOf(t){ return new Date(t).toLocaleDateString('en-CA',{timeZone:'Asia/Jerusalem'}); }
+function rateDay(at){ return new Date(at).toLocaleDateString('he-IL',{day:'2-digit',month:'2-digit'}); }
+function rateSave(){ lsSet(RATE_LS,RT); }
+function rateForget(all){ RT.k={}; if(all){ RT.q=[]; RT.s={}; } rateAsk=''; rateSave(); }   /* the mobiles go with the day, and what the office has not heard yet stays. all: the phone was disconnected and can send nothing any more, so nothing stays on it (#478) */
+/* every closing comes here (evLog): the strip is of the last one only. Another point of the same customer leaves it as it is */
+function rateOffer(s){ var num=rateOk(s) ? rateNum(s) : '', was=rateAsk && byId(rateAsk); if(num && was && rateOk(was) && rateNum(was)===num) return; rateAsk=''; if(!num) return;
+  if(RT.s.d!==ilToday()) RT.s={d:ilToday(), L:[]}; if(RT.s.L.indexOf(num)>=0) return; RT.s.L.push(num); rateSave(); rateAsk=s.id; rateLook([num]); }
+function rateStrip(){ var s=rateAsk && byId(rateAsk); if(!s || !rateOk(s) || !rateFree(rateNum(s))) return '';
+  return '<section class="card" id="rateStrip"><b>⭐ לבקש מ'+esc(s.name)+' דירוג בגוגל?</b><p class="hint" style="margin:0">וואטסאפ נפתח עם הודעה מוכנה, ואתה לוחץ ״שלח״. אפשר גם אחר כך, ברשימת ״הושלמו״.</p>'+
+    '<div class="grid2"><button class="btn btn-accent btn-sm" type="button" data-rate="'+esc(s.id)+'">💬 פתח וואטסאפ</button><button class="btn btn-ghost btn-sm" type="button" data-ratex="">לא עכשיו</button></div></section>'; }
+function rateBtn(s){ if(!rateOk(s)) return ''; var w=rateWas(rateNum(s));
+  return '<button class="btn btn-ghost btn-sm rtb" type="button" data-rate="'+esc(s.id)+'" aria-label="'+(w?'כבר התבקש דירוג בגוגל מ':'לבקש דירוג בגוגל מ')+esc(s.name)+'"'+(w?' style="border-color:var(--ok)"':'')+'>'+(w ? '⭐ התבקש ב־'+rateDay(w.at)+(w.by?' ('+esc(w.by)+')':'') : '⭐ בקש דירוג')+'</button>'; }
+function rateSheet(s){ var l=rateLink && rateLink.stop===s.id ? rateLink : null; rateLink=null;
+  return '<h2>⭐ בקשת דירוג בגוגל</h2><p class="muted" style="margin:0">'+esc(s.name)+'</p>'+
+    (l ? '<a class="btn btn-ok linkbtn" href="'+esc(rateHref(l.to))+'" target="_blank" rel="noopener" data-rtgo="'+esc(s.id)+'" data-to="'+esc(l.to)+'">💬 פתח וואטסאפ</a>' :
+      '<p class="hint">אין נייד לעצירה הזאת. מקלידים את המספר שהלקוח נותן.</p>'+waBlock('rtWa','')+'<p class="note" id="rtWas" role="status" hidden></p><button class="btn btn-accent" type="button" id="rtGo">💬 פתח וואטסאפ</button>')+
+    '<p class="hint">וואטסאפ נפתח עם הודעה מוכנה וקישור לדירוג. שם לוחצים ״שלח״.</p><button class="btn btn-ghost btn-sm" type="button" data-close>סגור</button>'; }
+function rateTyped(){ return rateReal((document.getElementById('rtWa')||{}).value); }
+document.addEventListener('input', function(e){ if(!e.target || e.target.id!=='rtWa') return; var n=rateTyped(), show=function(){ var p=document.getElementById('rtWas'), w=rateWas(n); if(!p || rateTyped()!==n) return; p.hidden=!w; p.textContent=w ? '⭐ כבר התבקש ב־'+rateDay(w.at)+(w.by?' ('+w.by+')':'') : ''; };
+  show(); if(n) rateLook([n]).then(show); });
+function rateGo(id, typed){ var s=byId(id); if(!rateOk(s)) return; var num=typed || rateNum(s), w=rateWas(num), o=null; if(!num){ openSheet('rate', id); return; }
+  if(w && !confirm('כבר ביקשו מ'+s.name+' דירוג בגוגל ב־'+rateDay(w.at)+(w.by?' ('+w.by+')':'')+'.\nלשלוח שוב?')) return;
+  try{ o=window.open(rateHref(num),'_blank'); }catch(e){} if(!o){ rateLink={stop:id, to:num}; openSheet('rate', id); return; }   /* the phone did not let it open by itself: a link that does */
+  try{ o.opener=null; }catch(e){} rateDone(s, num); }
+/* WhatsApp was opened. Whether he pressed "send" there nobody knows */
+function rateDone(s, num){ var now=Date.now(); if(num!==rateNum(s)) s.rateTo=num; RT.k[num]={t:now, at:now, by:''}; RT.q=RT.q.filter(function(x){ return x.to!==num; }).concat([{to:num, at:now, ref:String(s.id)}]).slice(-200); rateSave();
+  if(rateAsk && byId(rateAsk) && rateNum(byId(rateAsk))===num) rateAsk=''; save(); if(sheetKind==='rate') closeSheet(); render(); toast('⭐ נרשם שביקשת דירוג מ'+s.name); rateSync(); }
+async function rateCall(b){ var st=0, j={}; try{ var r=await botFetch('/api/rate',{method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify(b)}); st=r.status; j=await r.json(); }catch(e){}
+  if(st===404 || st===429) rateOff=Date.now()+(st===429 ? 36e5 : 3e5); return {st:st, j:j||{}}; }   /* 404: a server that does not have it yet · 429: enough for today */
+/* → what the office knows of these mobiles is kept. One that he asked and the office has not heard of yet stays as it is here */
+function rateTake(L, A){ var ch=false, now=Date.now(); L.forEach(function(n){ if(RT.q.some(function(x){ return x.to===n; })) return; var a=(A||{})[n]||{}, was=RT.k[n]||{}; if(!RT.k[n] || (was.at||0)!==(a.at||0) || (was.by||'')!==(a.by||'')) ch=true; RT.k[n]={t:now, at:+a.at||0, by:String(a.by||'')}; }); rateSave(); if(ch) redraw(); }
+async function rateLook(L){ if(!rateHas() || !L.length || Date.now()<rateOff) return; var r=await rateCall({phones:L}); if(r.st===200) rateTake(L, r.j.asked); }
+async function rateSync(){ if(rateBusy || !rateHas() || Date.now()<rateOff) return; rateBusy=true;
+  try{ if(RT.q.length){ var Q=RT.q.slice(0,20), r=await rateCall({asks:Q}); if(r.st===404 || !sentOk(r.st)) return; RT.q=RT.q.filter(function(x){ return !Q.some(function(y){ return y.to===x.to && y.at===x.at; }); }); rateSave(); if(r.st===200) rateTake(Q.map(function(x){ return x.to; }), r.j.asked); }
+    var T={}, now=Date.now(); state.stops.forEach(function(s){ var n=s.kind!=='task' && rateNum(s); if(n) T[n]=1; }); Object.keys(RT.k).forEach(function(n){ if(!T[n] && !RT.q.some(function(x){ return x.to===n; })) delete RT.k[n]; }); rateSave();
+    await rateLook(Object.keys(T).filter(function(n){ return !RT.k[n] || now-RT.k[n].t>RATE_OLD; }).slice(0,60)); } finally { rateBusy=false; } }
 function closeSheet(){ var placed=draft && draft.geoSaved; sheetDirty=false; var dqo=document.getElementById('dqT'); if(dqo) dqo.remove();
   if(histSheet){ histSheet=false; if(!histDrop('sheet')){ histPend=true; setTimeout(function(){ if(!histPend) return; histPend=false; histBack(1); }, 0); } }   /* the sheet's step goes with it — a moment later, so a sheet opened right after reuses it */   /* #118: a place marked in a sheet closed with "ביטול" — the card's Waze link is redrawn */
   sheetKind=''; sheetPreset=''; sheetStop=''; metricsCur=null; clearResume(); document.getElementById('sheetRoot').innerHTML=''; draft=null; officeIn=null; if(typeof bot!=='undefined') bot.ackId=null;
@@ -4671,7 +4780,7 @@ function showErr(id,msg){ var e=document.getElementById(id); e.hidden=false; e.t
    and amounts are today's), and only the driver's own input is laid back on top. Photos are not kept — taken again.
    A stop that was closed or changed meanwhile (the office cancelled, another phone, a re-order) is NOT restored, and the
    confirm functions check again before writing — so an interrupted sheet can never write onto a non-pending stop. */
-var APP_VER='3.74', RESUME_LS='gazgal-ui-resume', RESUME_KINDS=['deliver','fail','hot','task','mktask','count','facility','safety','split','fuel','fault','pastecounts','close','order','leak'];
+var APP_VER='3.79', RESUME_LS='gazgal-ui-resume', RESUME_KINDS=['deliver','fail','hot','task','mktask','count','facility','safety','split','fuel','fault','pastecounts','close','order','leak'];
 var STOP_KINDS=['deliver','fail','safety','split'];   /* these write to one stop — restored only while it is still pending */
 var sheetKind='', sheetPreset='', sheetStop='', resumeT=null, sheetDirty=false;
 /* #220 (problems 5, 6): a sheet with something typed in it asks before it is thrown — a tap outside or Android's back; "ביטול"
@@ -5250,7 +5359,7 @@ function dnFind(D,w){ var s=D.stops.filter(function(x){ return x.id===w.id; })[0
    phone until the server has it, also when the app is closed or there is no reception, and there it is never changed. The place of that moment goes with it when he shares his location, and nobody waits for
    it: up to 25 seconds in the background. The answer, the line's number and the beginning of its hash, stays on the stop (evs) and so in the report of the day */
 var EVQ_LS='gazgal-drv-evq', EV_PLACE=25000, EV_MOST=3000, evQ=lsGet(EVQ_LS,[]), evBusy=false, evOff=0;
-function evLog(kind, s){ if(!BOT_API || !s || state.source==='sample') return; var r=s.result||{}, now=Date.now(), id=duoId('ev'),
+function evLog(kind, s){ if(kind==='done' || kind==='fail') rateOffer(s); if(!BOT_API || !s || state.source==='sample') return; var r=s.result||{}, now=Date.now(), id=duoId('ev'),
     e={id:id, kind:kind, at:(kind==='done' || kind==='fail') && r.at || now, day:isoOf(dayOf()), stop:String(s.id), ord:ordNo(s), cust:custNo(s), v:APP_VER, items:(s.items||[]).map(function(i){ return [i.code, i.qty||0, i.actual||0]; }),
       e:r.empties, l:r.loan, away:(s.form0||{}).notHome && s.status==='delivered' ? 1 : 0, pay:(r.payment||{}).method, task:s.kind==='task' ? 1 : 0, free:s.freeDn ? 1 : 0, why:r.reason, leak:s.leak ? s.leak.k : r.safety||''};
   if(kind==='done' || kind==='fail'){ if(shareLoc()) e.w=now+EV_PLACE; else e.nopos='off'; }   /* the place is of a closing, and of nothing else (#331) */
@@ -5347,7 +5456,7 @@ async function lateDay(id){   /* → false: no reception, the days after it wait
       notes.forEach(function(w){ var a=dnFind(D,w), b=dnFind(r.day,w); if(a && b){ b.n.no=a.n.no; if(a.n.was) b.n.was=a.n.was; if(a.n.up) b.n.up=true; if(a.n.bad) b.n.bad=1; } });
       (r.day.stops||[]).forEach(function(s){ var c=said[s.id] && D.stops.filter(function(x){ return x.id===s.id; })[0]; if(!c) return;
         if(s.result && c.result && s.result.at===c.result.at){ if(c.result.safeUp) s.result.safeUp=true; if(c.result.safeBad) s.result.safeBad=1; } if(s.leak && c.leak && s.leak.id===c.leak.id){ if(c.leak.up) s.leak.up=true; if(c.leak.bad) s.leak.bad=1; } }); st.put(r,id); }; }); }
-  await idbEdit('kv','dayIndex',function(l){ return (l||[]).map(function(x){ return x.id===id && x.wait!==left ? Object.assign({},x,{wait:left}) : x; }); });
+  await idbEdit('kv','dayIndex',function(l){ return (l||[]).map(function(x){ return x.id===id && x.wait!==left && (!rec || !rec.day || !rec.day.closedAt || !x.closedAt || x.closedAt===rec.day.closedAt) ? Object.assign({},x,{wait:left}) : x; }); });
   return on; }
 function dnMobile(c){ return contacts(c).filter(function(x){ return /^05/.test(x.num) && x.label!==IN_NOTE; })[0] || null; }   /* a document is not offered to a number that is only in the remarks: it may be somebody else's */
 /* FEEDBACK #121 (נדיר, 22/10): a document goes to the WhatsApp number the customer gives — also one not saved in the
@@ -5925,6 +6034,10 @@ document.addEventListener('click',function(ev){
   if(t.id==='dnShare' || t.id==='dnSave'){ dnShare(ds.dn, t.id==='dnSave'); return; }
   if(t.id==='pcShare' || t.id==='pcSave'){ dnShare(ds.dn, t.id==='pcSave', true); return; }
   if(ds.rc){ rcSend(ds.rc); return; }   /* 🧾 נדיר 28/12 */
+  if(ds.rate){ rateGo(ds.rate); return; }   /* ⭐ נדיר 29/12 */
+  if(ds.ratex!=null){ rateAsk=''; render(); return; }
+  if(ds.rtgo){ var rs=byId(ds.rtgo); setTimeout(function(){ if(rs) rateDone(rs, ds.to); }, 60); return; }
+  if(t.id==='rtGo'){ var rtn=rateTyped(), rte=document.getElementById('rtWaErr'); rte.textContent='מספר נייד לא תקין (05X ועוד 7 ספרות).'; rte.hidden=!!rtn; if(rtn) rateGo(sheetPreset, rtn); return; }
   if(ds.rcgo){ var rg=byId(ds.rcgo); if(rg) rcDone(rg, ds.to, ds.no); setTimeout(function(){ closeSheet(); redraw(); }, 60); return; }
   if(ds.rcnum){ press('[data-rcnum]',t); document.getElementById('rcWa').value=ds.rcnum; return; }
   if(t.id==='rcGo' || ds.rcpick){ var rn=String((document.getElementById('rcWa')||{}).value||'').replace(/\D/g,'').replace(/^972/,'0'), re=document.getElementById('rcWaErr'), rb=!/^05\d{8}$/.test(rn); re.textContent=rb ? 'מספר נייד לא תקין (05X ועוד 7 ספרות).' : ''; re.hidden=!rb; if(!rb) rcSend(sheetPreset, rn, ds.rcpick); return; }
@@ -6030,7 +6143,8 @@ document.addEventListener('click',function(ev){
       acceptGeo(pos, acc); })
     .catch(function(e){ gm.textContent = e && e.message==='denied' ? 'אין הרשאת מיקום. בהגדרות הטלפון: מיקום דולק, והדפדפן מורשה להשתמש בו.' : 'לא התקבל GPS תוך 25 שניות. צא מהרכב, מתחת לשמיים פתוחים, ולחץ שוב.'; gm.style.color='var(--bad)'; });
     return; }
-  if(t.id==='backupNow'){ toast('מעלה…'); syncPlaces().then(syncStands).then(function(){ try{ flushDns(); flushSafety(); flushLate(); evOff=0; flushEv(); }catch(e){} setTimeout(redraw, 2500); }); return; }
+  if(t.id==='backupNow' || ds.rep==='go'){ sendNow(); return; }
+  if(ds.rep==='x'){ repOk=null; lsSet(REPOK_LS,null); render(); return; }
   if(t.id==='mapPark'){ var mc=draft && byId(draft.stop); if(mc) mapPick(mc); return; }
   if(ds.geoforce){ var cand=draft && draft.geoCand; if(cand){ acceptGeo(cand.pos, cand.acc); delete draft.geoCand; } return; }
   if(t.id==='goRoute'){ startRoute(false); return; }
@@ -6191,9 +6305,13 @@ var swLater=false, swAsked=Date.now(), swHid=0, swReg=null, swLaunch=Date.now(),
 function applyUpdate(force){
   var w=swReg && swReg.waiting; if(!w || swSwitching) return;
   if(state.phase==='route'){ if(!swNoted){ swNoted=true; toast('גרסה חדשה מוכנה — אפשר לעדכן מהכפתור למעלה. הסבב נשמר'); swShow(); } return; }
+  if(repHold()){ swHold(function(){ applyUpdate(force); }); return; }   /* the report of the day is on its way: first it, a minute at the most */
   if(!force && Date.now()-swLaunch>15000){ swShow(); return; } /* never reload under the driver's finger */
+  if(force && swHeld && (busyNow() || state.stops.length)){ swHeld=false; swShow(); return; }   /* it waited, and he has begun something meanwhile: the button */
   swSwitching=true; w.postMessage('skipWaiting');
 }
+var swHoldT=0, swHeld=false;
+function swHold(f){ swHeld=true; clearTimeout(swHoldT); swHoldT=setTimeout(f, 1000); }
 /* the button on the screen — never over an open sheet or a field being typed in */
 function swShow(){ redraw(); }
 function updTap(a){
@@ -6204,6 +6322,8 @@ function updTap(a){
     swReg.update().then(function(){ if(swReg.waiting){ updTap('go'); return; } toast(swReg.installing ? 'מוריד גרסה חדשה. הכפתור יופיע למעלה כשתהיה מוכנה' : '✓ זו הגרסה האחרונה ('+APP_VER+')'); }).catch(function(){ toast('אין קליטה — נסה שוב'); });
     return; }
   var w=swReg && swReg.waiting; if(!w || swSwitching) return;
+  if(repHold()){ if(a==='go') toast('קודם הדוח נשלח למשרד, ומיד אחריו העדכון'); swHold(function(){ updTap('went'); }); return; }
+  if(a==='went' && busyNow()){ swShow(); return; }
   save(); swSwitching=true; toast('מעדכן… הסבב נשמר'); w.postMessage('skipWaiting');
   setTimeout(function(){ location.reload(); }, 5000);   /* the switch did not come back: the new version is there on the reload */
 }
